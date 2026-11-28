@@ -15,7 +15,8 @@ OIDS = {
     "base": {
         "sysDescr": "1.3.6.1.2.1.1.1.0", 
         "sysName": "1.3.6.1.2.1.1.5.0",
-        "sysServices": "1.3.6.1.2.1.1.7.0"
+        "sysServices": "1.3.6.1.2.1.1.7.0",
+        "snmpEngineID": "1.3.6.1.6.3.10.2.1.1.0"
     },
     
     # Metryki wydajnościowe i detekcji anomalii (Odpytywane cyklicznie co interwał)
@@ -109,6 +110,10 @@ class AsyncSNMPPoller:
                 except ValueError:
                     if_count = 0
                 
+                engine_id = response.get('snmpEngineID')
+                if not engine_id or 'No Such' in engine_id:
+                    engine_id = None
+                
                 return {
                     'ip': ip,
                     'status': 'up',
@@ -117,10 +122,11 @@ class AsyncSNMPPoller:
                     'sysName': response['sysName'],
                     'sysDescr': response['sysDescr'],
                     'sysServices': response.get('sysServices', '0'),
+                    'snmpEngineID': engine_id,
                     'ifNumber': if_count  
                 }
         return {'ip': ip, 'status': 'down'}
-
+    
     async def _try_query(self, ip, community):
         try:
             transport = await UdpTransportTarget.create(
@@ -137,6 +143,7 @@ class AsyncSNMPPoller:
                 ObjectType(ObjectIdentity(OIDS["base"]["sysName"])),
                 ObjectType(ObjectIdentity(OIDS["base"]["sysDescr"])),
                 ObjectType(ObjectIdentity(OIDS["base"]["sysServices"])),
+                ObjectType(ObjectIdentity(OIDS["base"]["snmpEngineID"])),
                 ObjectType(ObjectIdentity(OIDS["interfaces"]["ifNumber"])) 
             )
             
@@ -146,7 +153,8 @@ class AsyncSNMPPoller:
                     'sysName': str(varBinds[0][1]),
                     'sysDescr': str(varBinds[1][1]),
                     'sysServices': str(varBinds[2][1]),
-                    'ifNumber': str(varBinds[3][1]) 
+                    'snmpEngineID': varBinds[3][1].prettyPrint(),
+                    'ifNumber': str(varBinds[4][1])
                 }
         except Exception:
             pass
