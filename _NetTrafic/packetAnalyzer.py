@@ -12,7 +12,7 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - [IDS ALERT] - %(me
 
 class MyAnalyzer:
     def __init__(self, analyzer_queue: multiprocessing.Queue, safe_networks: ipaddress.ip_network):
-        # Cache do wykrywania ARP Spoofingu: {ip: deque([mac1, mac2], maxlen=2)}
+        # Cache for detecting ARP Spoofing: {ip: deque([mac1, mac2], maxlen=2)}
         self.arp_cache = defaultdict(lambda: deque(maxlen=2))
         
         self.queue = analyzer_queue
@@ -24,7 +24,7 @@ class MyAnalyzer:
         self.structural_anomaly_detector = StructuralAnomalyDetector()
 
     async def start_loop(self):
-        print("[PACKET ANALYZER] Asynchronous anomaly analyzer started")
+        print("[PAA] Asynchronous anomaly analyzer started")
         logging.warning(f"Analyzer started, waiting for packets...")
         
         loop_task_structural = asyncio.create_task(self.structural_anomaly_detector.analysis_loop())
@@ -39,13 +39,13 @@ class MyAnalyzer:
                 try:
                     await self._process_rules(packet_data)
                 except Exception:
-                    logging.exception(f"[NTA][!] Error processing packet: {packet_data}")
+                    logging.exception(f"[PAA][!] Error processing packet: {packet_data}")
                     
         except asyncio.CancelledError:
-            logging.info("[NTA] The main analyzer loop has been stopped")
+            logging.info("[PAA] The main analyzer loop has been stopped")
             
         finally:
-            print("[NTA] Closing anomaly detection tasks")
+            print("[PAA] Closing anomaly detection tasks")
             loop_task_structural.cancel()
             loop_task_moving_avg.cancel()
 
@@ -86,7 +86,7 @@ class MyAnalyzer:
                 except Exception:
                     logging.exception("Failed to save log")
             
-            # 2. Null Scan Detection (Brak flag)
+            # 2. Null Scan Detection (lack of flags)
             elif not flags or flags == "0":
                 logging.warning(f"NULL Scan detected from {pkt['src_ip']}:{pkt['src_port']}")
                 
@@ -132,11 +132,11 @@ class MyAnalyzer:
                 except Exception:
                     logging.exception("Failed to save log")
         
-        # Podejrzany rozmiar ICMP (Eksfiltracja danych / Tunelowanie) ---
+        # Suspicious ICMP Size (Data Exfiltration/Tunneling)
         elif proto == "ICMP":
             payload_len = pkt.get("payload_len", 0)
-            payload_entropy = pkt.get("payload_entropy", 0.0) # Skala 0-8 (wyższa = szyfrowane/skompresowane data)
-            # Standardowy ping ma mały payload. Duży rozmiar (>300B) z jednego IP to anomalia.
+            payload_entropy = pkt.get("payload_entropy", 0.0) # Scale 0-8 (higher = encrypted/compressed data)
+            # A standard ping has a small payload. A large size (>300B) from a single IP is an anomaly.
             if payload_len > 200 and payload_entropy > 5.5:
                 logging.warning(f"Potential ICMP Tunneling/Data Exfiltration from {pkt['src_ip']}. Payload len: {payload_len}B, Entropy: {payload_entropy}")
                 
@@ -190,19 +190,19 @@ class MyAnalyzer:
                     except Exception:
                         logging.exception("Failed to save log")
                 
-                self.arp_cache[psrc].append(hwsrc) # zawsze zapisuj, nie tylko gdy wykryto spoofing
+                self.arp_cache[psrc].append(hwsrc) # always save, not only when spoofing is detected
         
-        # Krytyczne Porty (Próba dostępu do wrażliwych usług) ---
+        # Critical Ports (Attempting to access sensitive services) # TODO, skip safe networks
         if dst_port in [21, 22, 23, 445]:  # FTP, SSH, Telnet, SMB
             try:
                 src_ip_obj = ipaddress.ip_address(pkt['src_ip'])
                 is_local = src_ip_obj in self.safe_networks
             except ValueError:
-                # Na wypadek, gdyby src_ip był None lub błędnym adresem
+                # In case src_ip is None or an invalid address
                 is_local = False
             
             if is_local:
-                return  # Ignorujemy ruch z lokalnej sieci
+                return  # Ignore traffic from the local network
             
             logging.warning(f"Suspicious access to critical port {dst_port} from {pkt['src_ip']}")
             
@@ -280,9 +280,9 @@ class MovingAverageDetector:
                 except Exception:
                     logging.exception("Failed to save log")
                 
-                self.anti_alert_spam = 1  # Resetujemy, by nie spamować alertami co sekundę
+                self.anti_alert_spam = 1  # Reset to avoid spamming you with alerts every second
             elif not (avg_long_pps > 5 and avg_short_pps > (avg_long_pps * self.multiplier)):
-                self.anti_alert_spam = 0  # Resetujemy, gdy sytuacja wraca do normy
+                self.anti_alert_spam = 0  # Reset when the situation returns to normal
 
 class StructuralAnomalyDetector:
     def __init__(self, max_syn_ack_ratio=5.0, max_unique_ip_ratio=0.7):
@@ -332,10 +332,10 @@ class StructuralAnomalyDetector:
                 ratio = current_syn / current_ack
             
             if current_syn < 150: 
-                # Ruch jest zbyt mały, by zagrażał sieci - traktujemy jako normalne falowanie
+                # The traffic is too small to pose a threat to the network - we treat it as normal ripples
                 continue
             
-            # ratio jest wysokie (klasyczny, czysty flood lub "cichy" atak)
+            # ratio is high (classic, clean flood or "silent" attack)
             if ratio > self.max_syn_ack_ratio and current_syn >= 150:
                 if self.SYNACK1_anti_alert_spam:
                     continue
@@ -366,7 +366,7 @@ class StructuralAnomalyDetector:
                 
                 self.SYNACK1_anti_alert_spam = 1
             
-            # ratio jest niskie (bo serwer daje rade odpowiadac), 
+            # ratio is low (because the server is able to respond)
             elif current_syn > 500:
                 if self.SYNACK2_anti_alert_spam:
                     continue
@@ -404,7 +404,7 @@ class StructuralAnomalyDetector:
             if not (current_syn > 500):
                 self.SYNACK2_anti_alert_spam = 0 
             
-            # Jeśli dodatkowo w strukturze bierze udział wiele unikalnych IP
+            # If, in addition, many unique IPs are involved in the structure
             ip_dispersion_ratio = current_unique / current_total
             if ip_dispersion_ratio > self.max_unique_ip_ratio and current_total > 500:
                 if self.unique_ip_anti_alert_spam:

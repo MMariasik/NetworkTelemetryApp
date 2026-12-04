@@ -32,7 +32,7 @@ class SNMPTelemetryAnalyzer:
         
         prev_perf = self.states[ip]["performance"]
         
-        # REGUŁY DETEKCJI DLA SEKTORA LINUX SERVER
+        # DETECTION RULES FOR THE LINUX SERVER SECTOR
         if "cpu_system" in perf and "cpu_load_1m" in perf:
             try:
                 cpu_sys = float(perf["cpu_system"])
@@ -80,7 +80,7 @@ class SNMPTelemetryAnalyzer:
                         except Exception:
                             logging.exception("Failed to save log")
                 '''
-                # Fork-Bomb / Skryptowy DoS
+                # Fork-Bomb / Scripted DoS
                 if total_procs > 2000 or load_1m > 12.0:
                     logging.critical(
                         f"[ATAK: FORK-BOMB / RESOURCE EXHAUSTION] Host: {ip} | "
@@ -105,7 +105,7 @@ class SNMPTelemetryAnalyzer:
                     except Exception:
                         logging.exception("Failed to save log")
                 
-                # Agresywny RAM Starvation
+                # Aggresive RAM Starvation
                 actual_used_ram = ram_total - ram_free - ram_cached - ram_buffered
                 ram_utilization_percent = (actual_used_ram / ram_total) * 100
                 if ram_utilization_percent > 90.0 or (ram_free + ram_cached) < 55000:
@@ -145,13 +145,13 @@ class SNMPTelemetryAnalyzer:
                 pass
         
         
-        # REGUŁY DETEKCJI DLA SEKTORA CISCO (ROUTER / SWITCH)
+        # DETECTION RULES FOR CISCO SECTOR (ROUTER / SWITCH)
         elif "cpu_5sec" in perf:
             try:
                 cpu_5s = int(perf["cpu_5sec"])
                 mem_proc = int(perf["mem_pool_processor_used"])
                 
-                # --- KONKRET 1B: Cisco Control Plane Exhaustion (Skalibrowany próg) ---
+                # Cisco Control Plane Exhaustion (Calibrated threshold)
                 if cpu_5s > 60:
                     logging.critical(
                         f"[ATAK: CONTROL PLANE FLOOD] Cisco: {ip} | "
@@ -176,7 +176,7 @@ class SNMPTelemetryAnalyzer:
                     except Exception:
                         logging.exception("Failed to save log")
                 
-                # --- KONKRET 2: Cisco Buffer Overflow / Process Memory Leak ---
+                # Cisco Buffer Overflow / Process Memory Leak
                 if prev_perf and "mem_pool_processor_used" in prev_perf:
                     prev_mem_proc = int(prev_perf["mem_pool_processor_used"])
                     mem_delta = mem_proc - prev_mem_proc
@@ -226,7 +226,7 @@ class SNMPTelemetryAnalyzer:
                 prev_iface = self.states[ip]["interfaces"].get(if_num, {})
                 
                 if prev_iface:
-                    # ANOMALIA: Link Flapping (Sabotaż / Awaria interfejsu) ---
+                    # ANOMALY: Link Flapping (Sabotage / Interface Failure) 
                     if prev_iface.get("status") != oper_status:
                         logging.warning(
                             f"[ANOMALIA: LINK FLAPPING] Host: {ip} | "
@@ -254,7 +254,7 @@ class SNMPTelemetryAnalyzer:
                     prev_out_bytes = prev_iface.get("out_bytes", 0)
                     delta_out = out_bytes - prev_out_bytes
                     
-                    # Eksfiltracja Danych / Tunelowanie (Nienaturalny wzrost ruchu) ---
+                    # Data Exfiltration / Tunneling (Unnatural Traffic Increase) 
                     if delta_out > 15_000_000 and "lo" not in if_descr.lower():
                         logging.warning(
                             f"[ATAK: DATA EXFILTRATION DETECTED] Host: {ip} | "

@@ -11,7 +11,7 @@ from _SNMP.SnmpPoller import AsyncSNMPPoller
 from _NetTrafic.packetAnalyzer import MyAnalyzer
 from _SNMP.snmp_analyzer import SNMPTelemetryAnalyzer
 from _DB.db_tools_async import init_db, close_db
-from startup_config import VLAN_INTERFACES, SPAN_INTERFACE
+from startup_config import VLAN_INTERFACES, SPAN_INTERFACE, BANNER
 
     # Run with sudo!
 
@@ -31,14 +31,8 @@ def validateInterfaces():
 
 
 def printBanner():
-    print("\nWELCOME TO NTA - YOUR ACTIVE NETWORK MONITORING SOLUTION\n")
-    print("""    ███╗   ██╗████████╗ █████╗               ███╗   ██╗██╗██████╗ ██████╗ ███████╗
-    ████╗  ██║╚══██╔══╝██╔══██╗              ████╗  ██║██║██╔══██╗██╔══██╗██╔════╝
-    ██╔██╗ ██║   ██║   ███████║    █████╗    ██╔██╗ ██║██║██║  ██║██████╔╝███████╗
-    ██║╚██╗██║   ██║   ██╔══██║    ╚════╝    ██║╚██╗██║██║██║  ██║██╔══██╗╚════██║
-    ██║ ╚████║   ██║   ██║  ██║              ██║ ╚████║██║██████╔╝██║  ██║███████║
-    ╚═╝  ╚═══╝   ╚═╝   ╚═╝  ╚═╝              ╚═╝  ╚═══╝╚═╝╚═════╝ ╚═╝  ╚═╝╚══════╝
-                                                                              """)
+    print("\n\tWELCOME TO NTA - YOUR ACTIVE NETWORK MONITORING SOLUTION")
+    print(BANNER)
 
 async def start_app():
     # Variables needed to be closed later
@@ -48,6 +42,7 @@ async def start_app():
     # -----------------------------------
     
     printBanner()
+    
     if validateInterfaces():
         return
     

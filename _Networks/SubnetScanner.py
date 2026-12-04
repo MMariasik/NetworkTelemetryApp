@@ -1,11 +1,11 @@
 from scapy.all import ARP, Ether, srp
 
 def scanForDevices(interface_map: dict) -> list:
-    print(f"[NTA] Starting a multi-threaded ARP scan on {len(interface_map)} subinterfaces")
+    print(f"[SS] Starting a multi-threaded ARP scan on {len(interface_map)} subinterfaces")
     clients = []
     
     for iface, target_cidr in interface_map.items():
-        print(f"[NTA] Scanning network {target_cidr} via native interface {iface}...")
+        print(f"[SS] Scanning network {target_cidr} via native interface {iface}...")
         
         arp = ARP(pdst=target_cidr)
         ether = Ether(dst="ff:ff:ff:ff:ff:ff")
@@ -18,7 +18,7 @@ def scanForDevices(interface_map: dict) -> list:
     
     unique_clients = {client['ip']: client for client in clients}.values()
     
-    print(f"[NTA] Scan completed. Found {len(unique_clients)} unique devices (L2).")
+    print(f"[SS] Scan completed. Found {len(unique_clients)} unique devices (L2).")
     return list(unique_clients)
 
 def printDevices(devices: list):

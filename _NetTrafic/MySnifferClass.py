@@ -32,11 +32,11 @@ class MySniffer:
 
     def detailed_callback(self, packet):
         try:
-            # Pobieranie podstawowych cech L2 (Zawsze obecne)
+            # L2 Basic Feature Download (Always Present)
             src_mac = packet.src if hasattr(packet, "src") else None
             dst_mac = packet.dst if hasattr(packet, "dst") else None
             
-            # Inicjalizacja domyślna dla L3/L4 (szybsza niż wielokrotne przypisywanie None)
+            # Default initialization for L3/L4 (faster than multiple None assignments)
             src_ip, dst_ip, protocol = None, None, "UNKNOWN"
             src_port, dst_port, tcp_flags = None, None, ""
             icmp_type, icmp_code = None, None
@@ -44,25 +44,25 @@ class MySniffer:
             payload_len = 0
             payload_entropy = 0.0
             
-            # Analiza Warstwy L3 (IP)
+            # Layer 3 (IP) Analysis
             if packet.haslayer(IP):
                 ip_layer = packet[IP]
                 src_ip = ip_layer.src
                 dst_ip = ip_layer.dst
                 protocol = "IP" 
                 #if self.myIP and (src_ip == self.myIP or dst_ip == self.myIP):
-                #    # Ignorujemy ruch, który ma nasz własny adres IP jako źródłowy lub docelowy
+                #    # Ignore traffic that has our own IP address as source or destination
                 #    return
                 if ip_layer.payload:
                     payload_len = len(ip_layer.payload)
                 
-                # Analiza Warstwy L4 (TCP / UDP / ICMP)
+                # L4 Layer Analysis (TCP / UDP / ICMP)
                 if packet.haslayer(TCP):
                     tcp_layer = packet[TCP]
                     protocol = "TCP"
                     src_port = tcp_layer.sport
                     dst_port = tcp_layer.dport
-                    # Krytyczne dla IDS: Wyciągamy flagi jako string (np. "S", "RA", "FPU")
+                    # Critical for IDS: We extract flags as strings (e.g. "S", "RA", "FPU")
                     tcp_flags = str(tcp_layer.flags)
                     
                 elif packet.haslayer(UDP):
@@ -74,7 +74,7 @@ class MySniffer:
                 elif packet.haslayer(ICMP):
                     icmp_layer = packet[ICMP]
                     protocol = "ICMP"
-                    # Krytyczne dla IDS: Typ i kod (wykrywanie ICMP Flooding/Smurf/Unreachable scans)
+                    # IDS Critical: Type and Code (detects ICMP Flooding/Smurf/Unreachable scans)
                     icmp_type = icmp_layer.type
                     icmp_code = icmp_layer.code
                     icmp_payload_bytes = bytes(icmp_layer.payload)
@@ -112,4 +112,4 @@ class MySniffer:
             #print(f"[SNIFFER] Catched packet: {data}")
         
         except Exception as e:
-            print(f"[SNIFFER][ERROR] Callback died on packet: {e}")
+            print(f"[SNIFFER][!] Callback died on packet: {e}")

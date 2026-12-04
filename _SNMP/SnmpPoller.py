@@ -8,83 +8,7 @@ from pysnmp.hlapi.asyncio import (
     ObjectIdentity, 
     get_cmd
 )
-
-# --- KONFIGURACJA UNIWERSALNA ---
-OIDS = {
-    # Używane TYLKO podczas fazy Discovery (init), aby nie przeciążać pętli telemetrycznej
-    "base": {
-        "sysDescr": "1.3.6.1.2.1.1.1.0", 
-        "sysName": "1.3.6.1.2.1.1.5.0",
-        "sysServices": "1.3.6.1.2.1.1.7.0",
-        "snmpEngineID": "1.3.6.1.6.3.10.2.1.1.0"
-    },
-    
-    # Metryki wydajnościowe i detekcji anomalii (Odpytywane cyklicznie co interwał)
-    "performance": {
-        "Cisco IOS/Nexus": {
-            # CPU
-            "cpu_5sec": "1.3.6.1.4.1.9.9.109.1.1.1.1.3.1",    
-            "cpu_1min": "1.3.6.1.4.1.9.9.109.1.1.1.1.4.1",    
-            "cpu_5min": "1.3.6.1.4.1.9.9.109.1.1.1.1.5.1",    
-            
-            # Pamięć RAM i Pule
-            "mem_pool_processor_used": "1.3.6.1.4.1.9.9.48.1.1.1.5.1", 
-            "mem_pool_io_used": "1.3.6.1.4.1.9.9.48.1.1.1.5.2",        
-        },
-        
-        "Linux/Unix Server": {
-            # Obciążenie systemu (Load Average)
-            "cpu_load_1m": "1.3.6.1.4.1.2021.10.1.3.1",    
-            "cpu_load_5m": "1.3.6.1.4.1.2021.10.1.3.2",    
-            
-            # Detekcja DDoS na poziomie Kernela (System vs User)
-            "cpu_user": "1.3.6.1.4.1.2021.11.9.0",         # CPU dla aplikacji (%)
-            "cpu_system": "1.3.6.1.4.1.2021.11.10.0",       # CPU dla Kernela (%) - KLUCZOWE PRZY DDoS
-            "cpu_idle": "1.3.6.1.4.1.2021.11.11.0",         # Wolny procesor (%)
-            
-            # Pamięć RAM i SWAP (Wykrywanie Memory Leak / Buffer Overflow)
-            "ram_total": "1.3.6.1.4.1.2021.4.5.0",         
-            "ram_free": "1.3.6.1.4.1.2021.4.6.0",          
-            "ram_cached": "1.3.6.1.4.1.2021.4.13.0",       
-            "ram_buffered": "1.3.6.1.4.1.2021.4.14.0",     
-            "swap_total": "1.3.6.1.4.1.2021.4.3.0",        
-            "swap_free": "1.3.6.1.4.1.2021.4.4.0",         
-            
-            # Przestrzeń dyskowa i procesy (Wykrywanie Fork-Bomb / Ransomware)
-            "total_processes": "1.3.6.1.2.1.25.1.6.0",       # Liczba uruchomionych procesów (hrSystemProcesses)
-            "tcp_in_errors": "1.3.6.1.2.1.6.12.0"            # Licznik uszkodzonych pakietów TCP (tcpInErrs)
-        }
-    },
-    
-    # Statystyki interfejsów sieciowych (Mierzone per-port dynamicznie)
-    "interfaces": {
-        "ifNumber": "1.3.6.1.2.1.2.1.0",              
-        "ifDescr": "1.3.6.1.2.1.2.2.1.2",             
-        "ifOperStatus": "1.3.6.1.2.1.2.2.1.8",         
-        
-        # Liczniki wolumetryczne (Bity/Bajty)
-        "ifInOctets": "1.3.6.1.2.1.2.2.1.10",         # Całkowity ruch wejściowy (Bajty)
-        "ifOutOctets": "1.3.6.1.2.1.2.2.1.16",        # Całkowity ruch wyjściowy (Bajty)
-        
-        # Liczniki pakietowe (Kluczowe przy Floodzie małych pakietów, np. 64B SYN Flood)
-        "ifInUcastPkts": "1.3.6.1.2.1.2.2.1.11",       # Pakiety unicast odebrane (Szybki skok = PPS flood)
-        "ifOutUcastPkts": "1.3.6.1.2.1.2.2.1.17",      # Pakiety unicast wysłane
-        
-        # Liczniki błędów (Przepełnienia buforów kart sieciowych / Uszkodzone ramki L2)
-        "ifInErrors": "1.3.6.1.2.1.2.2.1.14",          # Błędy wejściowe interfejsu (Dropowanie przez przepełnienie)
-        "ifOutErrors": "1.3.6.1.2.1.2.2.1.20"          # Błędy wyjściowe interfejsu
-    }
-}
-
-VENDOR_MAP = {
-    "Cisco": "Cisco IOS/Nexus",
-    "NX-OS": "Cisco Nexus",
-    "Linux": "Linux/Unix Server",
-    "MikroTik": "MikroTik RouterOS",
-    "Windows": "Windows Server",
-    "Huawei": "Huawei VRP Platform",
-    "Juniper": "Juniper Junos"
-}
+from startup_config import OIDS, VENDOR_MAP
 
 class AsyncSNMPPoller:
     def __init__(self, communities=['public', 'cisco', 'admin'], port=161, timeout=2, retries=1):
@@ -231,7 +155,7 @@ class AsyncSNMPPoller:
             'interfaces': []
         }
         
-        # Pobieranie metryk systemowych (CPU/RAM)
+        # Downloading system metrics (CPU/RAM)
         vendor_metrics = OIDS["performance"].get(vendor, {})
         if vendor_metrics:
             metric_names = list(vendor_metrics.keys())
@@ -250,26 +174,26 @@ class AsyncSNMPPoller:
             except Exception as e:
                 print(f"[!] Błąd CPU/RAM dla {ip}: {e}")
         
-        # Generujemy bazowe porty (1-24) dla klasycznych routerów
+        # We generate base ports (1-24) for classic routers
         target_indices = list(range(1, min(if_count, 24) + 1))
         
         if "cisco" in vendor.lower():
-            # NM-16ESW mapuje porty fizyczne w slocie 1 jako indeksy od 101 do 116
+            # NM-16ESW maps physical ports in slot 1 as indexes 101 to 116
             target_indices.extend(list(range(101, 117)))
-            # Czasami VLANy managementowe lądują na wysokich indeksach (np. 5001 dla Vlan1)
+            # Sometimes management VLANs end up on high indexes (e.g. 5001 for Vlan1)
             target_indices.append(5001)
         
         target_indices = sorted(list(set(target_indices)))
         
         '''
-        # ta metoda teoretycznie może przyśpieszyć odpytywanie
+        # this method can theoretically speed up polling
         semaphore = asyncio.Semaphore(3)
         
         async def sem_port_query(idx):
             async with semaphore:
                 return await self._query_single_port(transport, community, idx)
         
-        # Zamiast odpalać 41 zadań bez kontroli, odpalany je z limitem współbieżności semafora
+        # Instead of running 41 tasks without control, it runs them with the semaphore concurrency limit
         port_tasks = [sem_port_query(idx) for idx in target_indices]
         port_results = await asyncio.gather(*port_tasks, return_exceptions=True)
         
@@ -286,13 +210,13 @@ class AsyncSNMPPoller:
         return results
         
         '''
-        # ta metoda może być wolniejsza
-        # Odpytujemy o wszystkie potencjalne porty w tym samym czasie przez pętlę asyncio!
+        # This method may be slower
+        # We query all potential ports at the same time via an asyncio loop!
         port_tasks = [self._query_single_port(transport, community, idx) for idx in target_indices]
         port_results = await asyncio.gather(*port_tasks, return_exceptions=True)
         
         for port_res in port_results:
-            # Ignorujemy błędy i puste odpowiedzi z nieaktywnych indeksów
+            # Ignore errors and empty responses from inactive indexes
             if not port_res or isinstance(port_res, Exception):
                 continue
                 
