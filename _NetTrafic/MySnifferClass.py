@@ -13,14 +13,14 @@ def shannon_entropy(data: bytes) -> float:
     return -sum((count / length) * math.log2(count / length) for count in counts.values())
 
 class MySniffer:
-    def __init__(self, interface, analyzer_queue, myIP=None):
+    def __init__(self, interface, analyzer_queue):
         self.analyzer_queue = analyzer_queue
         self.sniffer = AsyncSniffer(
             iface=interface, 
             prn=self.detailed_callback, 
             store=0 
         )
-        self.myIP = myIP
+        #self.myIP = IP # might be deprecated, having 'save' IPs is a threat
         self.sniffer.start()
         print(f"[SNIFFER] Listening on \"{interface}\"... Goes straight to the analyzer")
 

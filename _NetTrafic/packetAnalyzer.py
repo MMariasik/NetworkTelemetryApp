@@ -6,8 +6,8 @@ from _DB.db_tools_async import store_log_async
 from datetime import datetime
 import time
 import ipaddress
+import queue
 
-# Konfiguracja powiadomień IDS
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - [IDS ALERT] - %(message)s')
 
 class MyAnalyzer:
@@ -31,22 +31,27 @@ class MyAnalyzer:
         loop_task_moving_avg = asyncio.create_task(self.moving_average_detector.check_anomaly())
         
         try:
-            # Główna pętla zbierania pakietów
             while self.running:
-                packet_data = await asyncio.to_thread(self.queue.get)
+                try:
+                    packet_data = await asyncio.to_thread(self.queue.get, True, 1.0)
+                except queue.Empty:
+                    continue
                 try:
                     await self._process_rules(packet_data)
                 except Exception:
-                    logging.exception(f"Error processing packet: {packet_data}")
+                    logging.exception(f"[NTA][!] Error processing packet: {packet_data}")
                     
         except asyncio.CancelledError:
-            logging.info("The main analyzer loop has been stopped")
+            logging.info("[NTA] The main analyzer loop has been stopped")
             
         finally:
-            print("[PACKET ANALYZER] Closing anomaly detection tasks")
+            print("[NTA] Closing anomaly detection tasks")
             loop_task_structural.cancel()
             loop_task_moving_avg.cancel()
-            
+
+    def stop(self):
+        self.running = False
+        self.start_loop_task.cancel()
 
     async def _process_rules(self, pkt: dict):
         self.moving_average_detector.register_packet()
@@ -56,7 +61,7 @@ class MyAnalyzer:
         flags = pkt.get("tcp_flags", "")
         dst_port = pkt.get("dst_port")
         
-        # Wykrywanie skanowania flag TCP (Xmas / Null) ---
+        # TCP flag scan detection (Xmas / Null) ---
         if proto == "TCP":
             # Xmas Scan (FIN, PSH, URG)
             if "F" in flags and "P" in flags and "U" in flags:
@@ -412,7 +417,7 @@ class StructuralAnomalyDetector:
                     "type": "DISTRIBUTED_DENIAL_OF_SERVICE",
                     "source": "packet_analysis",
                     "threatLevel": "critical",
-                    "ip": ip,
+                    "ip": "0.0.0.0",
                     "message": (
                         f"Potential distributed denial-of-service attack detected against the device. "
                         f"Unique source IP addresses accounted for {ip_dispersion_ratio * 100:.1f}% "
