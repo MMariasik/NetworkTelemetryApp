@@ -252,7 +252,7 @@ class MovingAverageDetector:
         
             if (not self.anti_alert_spam) and (avg_long_pps > 5 and avg_short_pps > (avg_long_pps * self.multiplier)):
                 print(f"[ALERT] Volumetric DoS! Current PPS: {avg_short_pps:.1f} "
-                      f"is > {self.multiplier}x greater than the norm ({avg_long_pps:.1f} PPS)")
+                    f"is > {self.multiplier}x greater than the norm ({avg_long_pps:.1f} PPS)")
                 
                 event = {
                     "timestamp": datetime.utcnow(),
@@ -405,7 +405,7 @@ class StructuralAnomalyDetector:
                 if self.unique_ip_anti_alert_spam:
                     continue
                 print(f"[ALERT] DISTRIBUTED DDoS detected! Unique IP addresses constitute"
-                      f"{ip_dispersion_ratio*100:.1f}% of all traffic (Total: {current_total} pkt)")
+                    f"{ip_dispersion_ratio*100:.1f}% of all traffic (Total: {current_total} pkt)")
                 
                 event = {
                     "timestamp": datetime.utcnow(),
