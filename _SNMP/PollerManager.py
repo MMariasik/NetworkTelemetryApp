@@ -1,11 +1,12 @@
 import asyncio
+import logging
 
 from startup_config import DEVICE_SIGNATURES
 from _DB.db_tools_async import store_device_async, store_full_metrics_async
 
-monitored_devices = {}
+logger = logging.getLogger("NTA.snmp.poller")
 
-devices_lookup_table = {}
+monitored_devices = {}
 
 def resolve_device_type(sys_descr):
     sys_descr = sys_descr.lower()
@@ -31,7 +32,7 @@ class PollerManager:
                 
                 # If this EngineID is already in monitoring, we skip this IP address
                 if engine_id and engine_id in seen_engines:
-                    print(f"[PM] Skipped duplicate: {data['ip']} (same EngineID: {engine_id})")
+                    logger.info("Skipped duplicate: %s (same EngineID: %s)", data['ip'], engine_id)
                     continue
                 
                 if engine_id:
@@ -39,20 +40,18 @@ class PollerManager:
                 
                 data.update({'device_type': resolve_device_type(data['sysDescr'])})
                 monitored_devices[data['ip']] = data
-                print(f"[PM] Added to monitor: {data['ip']} [{data['vendor']}]")
+                logger.info("Added to monitor: %s [%s]", data['ip'], data['vendor'])
                 await store_device_async(ip=data["ip"], general_info=data)
             else:
-                print(f"[PM] Device {data['ip']} is unavailable (status: {data['status']})")
+                logger.warning("Device %s is unavailable (status: %s)", data['ip'], data['status'])
                 await store_device_async(ip=data["ip"], general_info={"status": data['status']})
-        
-        return monitored_devices
 
     def debug_print_device_info(self, ip, result):
-        print(f"\n=== ALL DEVICE METRICS: {ip} ===")
+        logger.debug("=== ALL DEVICE METRICS: %s ===", ip)
         device_info = monitored_devices.get(ip, {})
-        print(f"[BASE INFO] Name: {device_info.get('sysName')}, Vendor: {device_info.get('vendor')}, Type: {device_info.get('device_type')}, Engine ID: {device_info.get('snmpEngineID')}")
-        print(f"[PERFORMANCE]: {result.get('performance')}")
-        print(f"[INTERFACES] (Collected: {len(result.get('interfaces', []))}):")
+        logger.debug("[BASE INFO] Name: %s, Vendor: %s, Type: %s, Engine ID: %s", device_info.get('sysName'), device_info.get('vendor'), device_info.get('device_type'), device_info.get('snmpEngineID'))
+        logger.debug("[PERFORMANCE]: %s", result.get('performance'))
+        logger.debug("[INTERFACES] (Collected: %d):", len(result.get('interfaces', [])))
         for iface in result.get("interfaces", []):
             if_num = iface.get('if_number')
             if_descr = iface.get('ifDescr', 'Unknown')
@@ -65,18 +64,18 @@ class PollerManager:
             in_errs = iface.get('ifInErrors', '0')
             out_errs = iface.get('ifOutErrors', '0')
             
-            print(
-                f"    - Port {if_num} ({if_descr}) -> Status: {status} | "
-                f"Rx: {in_bytes}B ({in_pkts} pkts), Errors: {in_errs} | "
-                f"Tx: {out_bytes}B ({out_pkts} pkts), Errors: {out_errs}"
+            logger.debug(
+                "    - Port %s (%s) -> Status: %s | Rx: %sB (%s pkts), Errors: %s | "
+                "Tx: %sB (%s pkts), Errors: %s",
+                if_num, if_descr, status, in_bytes, in_pkts, in_errs, out_bytes, out_pkts, out_errs
             )
 
     async def poll_metrics(self, poller, snmp_analyzer=None):
         if not monitored_devices:
-            print("[PM] No monitoring devices")
+            logger.warning("No monitored devices")
             return
             
-        print("[PM] Downloading performance metrics for monitored devices")
+        logger.info("Downloading performance metrics for monitored devices")
         
         devices_snapshot = list(monitored_devices.items())
         metric_tasks = [poller.get_device_metrics(data) for _, data in devices_snapshot]
@@ -86,7 +85,7 @@ class PollerManager:
         
         for (ip, _), result in zip(devices_snapshot, metrics_results):
             if isinstance(result, Exception):
-                print(f"[PM][!] Error polling {ip}: {result}")
+                logger.error("Error polling %s: %s", ip, result)
                 await store_device_async(ip=ip, general_info={"status": "down"})
                 continue
             
@@ -110,4 +109,4 @@ class PollerManager:
         if analysis_tasks:
             await asyncio.gather(*analysis_tasks, return_exceptions=True)
         
-        print("[PM] End of performance metrics download")
+        logger.info("End of performance metrics download")

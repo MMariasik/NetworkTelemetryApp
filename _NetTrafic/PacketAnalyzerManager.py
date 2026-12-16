@@ -1,0 +1,70 @@
+import asyncio
+import logging
+import multiprocessing
+import queue
+import time
+
+from _Alerts.AlertManager import AlertManager
+from _NetTrafic.iotDetectors import ALL_DETECTORS, NetworkMap
+from _NetTrafic.volumetricDetectors import VOLUMETRIC_DETECTORS
+
+logger = logging.getLogger("NTA.PacketAnalyzerManager")
+
+
+class PacketAnalyzerManager:
+    BATCH_SIZE = 500                           # packets taken from the queue per thread hop
+    PRUNE_EVERY = 5000                         # packets between cleanups of detector state
+
+    def __init__(self, packetanalyzer_queue: multiprocessing.Queue):
+        self.queue = packetanalyzer_queue
+        self.running = True
+        self.netmap = NetworkMap()
+        self.detectors = [detector(self.netmap) for detector in ALL_DETECTORS + VOLUMETRIC_DETECTORS]
+        self.alerts = AlertManager()
+        self.processed = 0
+        self.start_loop_task = asyncio.create_task(self.start_loop())
+
+    def _get_batch(self):
+        """Blocking read of one packet, then non-blocking drain - one thread hop per batch, not per packet"""
+        batch = [self.queue.get(True, 1.0)]
+        try:
+            while len(batch) < self.BATCH_SIZE:
+                batch.append(self.queue.get_nowait())
+        except queue.Empty:
+            pass
+        return batch
+
+    async def start_loop(self):
+        logger.info("Packet analyzer manager started, waiting for packets...")
+
+        try:
+            while self.running:
+                try:
+                    batch = await asyncio.to_thread(self._get_batch)
+                except queue.Empty:
+                    continue
+                for packet_data in batch:
+                    try:
+                        await self._process_rules(packet_data)
+                    except Exception:
+                        logger.exception("Error processing packet: %s", packet_data)
+
+        except asyncio.CancelledError:
+            logger.info("The packet analyzer manager loop has been stopped")
+
+    def stop(self):
+        self.running = False
+        self.start_loop_task.cancel()
+
+    async def _process_rules(self, pkt: dict):
+        # Every packet goes through every detector (iotDetectors.py + volumetricDetectors.py).
+        for detector in self.detectors:
+            for alert in detector.process(pkt):
+                await self.alerts.emit(alert)
+
+        self.processed += 1
+        if self.processed % self.PRUNE_EVERY == 0:
+            now = pkt.get("packet_time") or time.time()
+            for detector in self.detectors:
+                detector.prune(now)
+            self.alerts.prune(now)

@@ -1,5 +1,6 @@
 from scapy.all import get_if_list
 import asyncio
+import logging
 import multiprocessing
 import queue
 import contextlib
@@ -8,23 +9,26 @@ from _NetTrafic.MySnifferClass import MySniffer
 from _Networks.SubnetScanner import scanForDevices
 from _SNMP.PollerManager import PollerManager
 from _SNMP.SnmpPoller import AsyncSNMPPoller
-from _NetTrafic.packetAnalyzer import MyAnalyzer
+from _NetTrafic.PacketAnalyzerManager import PacketAnalyzerManager
 from _SNMP.snmp_analyzer import SNMPTelemetryAnalyzer
 from _DB.db_tools_async import init_db, close_db
-from startup_config import VLAN_INTERFACES, SPAN_INTERFACE, BANNER
+from startup_config import VLAN_NETWORKS, SPAN_INTERFACE, BANNER
+from log_config import setup_logging
 
-    # Run with sudo!
+logger = logging.getLogger("NTA")
+
+# Run with sudo!
 
 def validateInterfaces():
     interface_error = 0
     
-    for interface in VLAN_INTERFACES:
+    for interface in VLAN_NETWORKS:
         if interface not in get_if_list():
-            print(f"[NTA][!] Interface \"{interface}\" does not exist")
+            logger.error(f'Interface "{interface}" does not exist')
             interface_error = 1
                 
     if SPAN_INTERFACE not in get_if_list():
-        print(f"[NTA][!] Interface \"{SPAN_INTERFACE}\" does not exist")
+        logger.error(f'Interface "{SPAN_INTERFACE}" does not exist')
         interface_error = 1
         
     return interface_error
@@ -35,12 +39,12 @@ def printBanner():
     print(BANNER)
 
 async def start_app():
-    # Variables needed to be closed later
-    shared_queue = 0
-    analyzer = 0
-    mySniffer = 0
-    # -----------------------------------
+    # Created inside try - None until then, so the shutdown code knows what to close
+    shared_queue = None
+    packet_manager = None
+    mySniffer = None
     
+    setup_logging()
     printBanner()
     
     if validateInterfaces():
@@ -51,70 +55,72 @@ async def start_app():
         
         shared_queue = multiprocessing.Queue()
         mySniffer = MySniffer(SPAN_INTERFACE, shared_queue)
-        analyzer = MyAnalyzer(shared_queue, safe_networks=VLAN_INTERFACES.values())
+        packet_manager = PacketAnalyzerManager(shared_queue)
         
         poller = AsyncSNMPPoller()
+        poller_manager = PollerManager()
         snmp_analyzer = SNMPTelemetryAnalyzer()
         
-        raw_hosts = [{'test': {'ip': '2.1.3.7'}}]
+        raw_hosts = []
         
         k = 0
-        reset_k = 6
-        pool_cooldown = 10
+        reset_k = 6          # rescan the network every 6th polling round
+        pool_cooldown = 10   # seconds between SNMP polling rounds
     
         while True:
-            print("[NTA] Updating monitored devices and polling SNMP metrics")
-            if k % reset_k == 0:
-                print("[NTA] Rescanning the network")
-                new_raw_hosts = await asyncio.to_thread(scanForDevices, VLAN_INTERFACES)
+            logger.info("Updating monitored devices and polling SNMP metrics")
+            if k == 0:
+                logger.info("Rescanning the network")
+                new_raw_hosts = await asyncio.to_thread(scanForDevices, VLAN_NETWORKS)
                 
                 added = [h for h in new_raw_hosts if h not in raw_hosts]
                 removed = [h for h in raw_hosts if h not in new_raw_hosts]
                 
                 if added or removed:
-                    print("[NTA] Network changes detected, updating list of monitored devices")
+                    logger.info("Network changes detected, updating list of monitored devices")
                     
-                    print("Added:", added)
-                    print("Removed:", removed)
+                    logger.info("Added: %s", added)
+                    logger.info("Removed: %s", removed)
                     
                     raw_hosts = new_raw_hosts
-                    await PollerManager().poll_devices(poller, raw_hosts)
+                    await poller_manager.poll_devices(poller, raw_hosts)
             
-            await PollerManager().poll_metrics(poller, snmp_analyzer)
+            await poller_manager.poll_metrics(poller, snmp_analyzer)
             await asyncio.sleep(pool_cooldown)
             k = (k + 1) % reset_k 
             
     except asyncio.CancelledError:
-        print("\n[NTA] An interrupt signal was received. The asyncio loop was stopped")
+        logger.info("Interrupt signal received; the asyncio loop was stopped")
     
     finally:
-        print("[NTA] Graceful Shutdown has begun")
+        logger.info("Graceful shutdown has begun")
         
-        print("[NTA] Stopping packet analyzer")
-        analyzer.stop()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await analyzer.start_loop_task
+        if packet_manager is not None:
+            logger.info("Stopping packet analyzer manager")
+            packet_manager.stop()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await packet_manager.start_loop_task
         
-        if 'mySniffer' in locals():
-            print("[NTA] Stopping listening on SPAN port")
+        if mySniffer is not None:
+            logger.info("Stopping listening on SPAN port")
             try:
                 mySniffer.sniffer.stop()
             except Exception:
                 pass
         
-        print("[NTA] Flushing data exchange buffers")
-        try:
-            while True:
-                shared_queue.get_nowait()
-        except queue.Empty:
-            pass
+        if shared_queue is not None:
+            logger.info("Flushing data exchange buffers")
+            try:
+                while True:
+                    shared_queue.get_nowait()
+            except queue.Empty:
+                pass
+            shared_queue.close()
+            shared_queue.join_thread()
         
-        shared_queue.close()
-        shared_queue.join_thread()
-        
-        print("[NTA] Closing database")
+        logger.info("Closing database")
         await close_db()
-        print("[NTA] System resources released successfully")
+        logger.info("System resources released successfully")
 
 
 if __name__ == "__main__":
@@ -122,4 +128,4 @@ if __name__ == "__main__":
         asyncio.run(start_app())
     
     except KeyboardInterrupt:
-        print("\nClosing NTA...")
+        logger.info("Closing NTA...")

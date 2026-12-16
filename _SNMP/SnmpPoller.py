@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from pysnmp.hlapi.asyncio import (
     SnmpEngine, 
     CommunityData, 
@@ -10,9 +11,15 @@ from pysnmp.hlapi.asyncio import (
 )
 from startup_config import OIDS, VENDOR_MAP
 
+logger = logging.getLogger("NTA.snmp")
+
 class AsyncSNMPPoller:
-    def __init__(self, communities=['public', 'cisco', 'admin'], port=161, timeout=2, retries=1):
-        self.communities = communities
+    # Interface counters read for every port, in this order
+    PORT_METRICS = ("ifDescr", "ifOperStatus", "ifInOctets", "ifOutOctets",
+                    "ifInUcastPkts", "ifOutUcastPkts", "ifInErrors", "ifOutErrors")
+
+    def __init__(self, communities=("public", "cisco", "admin"), port=161, timeout=2, retries=1):
+        self.communities = list(communities)
         self.port = port
         self.timeout = timeout
         self.retries = retries
@@ -92,13 +99,7 @@ class AsyncSNMPPoller:
         return "Generic/Unknown"
 
     async def _query_single_port(self, transport, community, port_idx):
-        port_metrics_keys = [
-            "ifDescr", "ifOperStatus", 
-            "ifInOctets", "ifOutOctets", 
-            "ifInUcastPkts", "ifOutUcastPkts",
-            "ifInErrors", "ifOutErrors"
-        ]
-        query_objects = [ObjectType(ObjectIdentity(f"{OIDS['interfaces'][k]}.{port_idx}")) for k in port_metrics_keys]
+        query_objects = [ObjectType(ObjectIdentity(f"{OIDS['interfaces'][k]}.{port_idx}")) for k in self.PORT_METRICS]
         
         try:
             errorIndication, errorStatus, errorIndex, varBinds = await get_cmd(
@@ -115,16 +116,7 @@ class AsyncSNMPPoller:
                     
                 return {
                     "port_idx": port_idx,
-                    "data": {
-                        "ifDescr": res_descr,
-                        "ifOperStatus": varBinds[1][1].prettyPrint(),
-                        "ifInOctets": varBinds[2][1].prettyPrint(),
-                        "ifOutOctets": varBinds[3][1].prettyPrint(),
-                        "ifInUcastPkts": varBinds[4][1].prettyPrint(),  
-                        "ifOutUcastPkts": varBinds[5][1].prettyPrint(),
-                        "ifInErrors": varBinds[6][1].prettyPrint(),
-                        "ifOutErrors": varBinds[7][1].prettyPrint()
-                    }
+                    "data": {name: bind[1].prettyPrint() for name, bind in zip(self.PORT_METRICS, varBinds)}
                 }
         except Exception:
             pass
@@ -172,46 +164,20 @@ class AsyncSNMPPoller:
                         else:
                             results['performance'][metric_names[i]] = None
             except Exception as e:
-                print(f"[!] Błąd CPU/RAM dla {ip}: {e}")
+                logger.error("CPU/RAM query failed for %s: %s", ip, e)
         
-        # We generate base ports (1-24) for classic routers
+        # Generate base ports (1-24) for classic routers
         target_indices = list(range(1, min(if_count, 24) + 1))
         
         if "cisco" in vendor.lower():
             # NM-16ESW maps physical ports in slot 1 as indexes 101 to 116
-            target_indices.extend(list(range(101, 117)))
+            target_indices.extend(range(101, 117))
             # Sometimes management VLANs end up on high indexes (e.g. 5001 for Vlan1)
             target_indices.append(5001)
         
-        target_indices = sorted(list(set(target_indices)))
+        target_indices = sorted(set(target_indices))
         
-        '''
-        # this method can theoretically speed up polling
-        semaphore = asyncio.Semaphore(3)
-        
-        async def sem_port_query(idx):
-            async with semaphore:
-                return await self._query_single_port(transport, community, idx)
-        
-        # Instead of running 41 tasks without control, it runs them with the semaphore concurrency limit
-        port_tasks = [sem_port_query(idx) for idx in target_indices]
-        port_results = await asyncio.gather(*port_tasks, return_exceptions=True)
-        
-        for port_res in port_results:
-            if not port_res or isinstance(port_res, Exception):
-                continue
-                
-            p_idx = port_res["port_idx"]
-            results['interfaces'].append({
-                "if_number": p_idx,
-                **port_res["data"]
-            })
-        
-        return results
-        
-        '''
-        # This method may be slower
-        # We query all potential ports at the same time via an asyncio loop!
+        # Query all potential ports at the same time
         port_tasks = [self._query_single_port(transport, community, idx) for idx in target_indices]
         port_results = await asyncio.gather(*port_tasks, return_exceptions=True)
         

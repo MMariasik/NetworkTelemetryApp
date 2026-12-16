@@ -1,11 +1,14 @@
 import aiosqlite
 import asyncio
+import logging
 from datetime import datetime, timezone
 
 DB_PATH = "_DB/NTA.db"
 
 _db: aiosqlite.Connection | None = None
 _db_lock = asyncio.Lock()
+
+logger = logging.getLogger("NTA.db")
 
 
 async def get_db() -> aiosqlite.Connection:
@@ -27,7 +30,7 @@ async def close_db():
             await _db.commit()
             await _db.close()
         except Exception as e:
-            print(f"[DB ERROR] Błąd zamykania bazy: {e}")
+            logger.error("Failed to close the database: %s", e)
         finally:
             _db = None
 
@@ -45,9 +48,16 @@ async def init_db():
         CREATE TABLE IF NOT EXISTS ids_alerts (
             id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TIMESTAMP,
             alert_type TEXT, source TEXT, threat_level TEXT,
-            target_ip TEXT, message TEXT
+            target_ip TEXT, message TEXT,
+            src_ip TEXT, src_mac TEXT
         )
     """)
+    # Migration of older databases created before the attacker columns existed
+    async with db.execute("PRAGMA table_info(ids_alerts)") as cursor:
+        alert_columns = {row[1] for row in await cursor.fetchall()}
+    for column in ("src_ip", "src_mac"):
+        if column not in alert_columns:
+            await db.execute(f"ALTER TABLE ids_alerts ADD COLUMN {column} TEXT")
     await db.execute("""
         CREATE TABLE IF NOT EXISTS performance_metrics (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,18 +91,23 @@ async def init_db():
 
 
 async def store_device_async(ip: str, general_info: dict = None):
+    """Insert or update a device. Fields missing in general_info (e.g. a status-only update)
+    keep their previous value instead of being overwritten with NULL."""
     db = await get_db()
+    info = general_info or {}
     now = datetime.now(timezone.utc).isoformat()
-    status = general_info.get("status", "unknown") if general_info else "unknown"
-    vendor = general_info.get("vendor", "Unknown") if general_info else "Unknown"
 
     await db.execute("""
-        INSERT INTO devices (ip, vendor, status, last_seen)
-        VALUES (?, ?, ?, ?)
+        INSERT INTO devices (ip, vendor, device_type, sys_name, status, last_seen)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(ip) DO UPDATE SET
+            vendor=COALESCE(excluded.vendor, devices.vendor),
+            device_type=COALESCE(excluded.device_type, devices.device_type),
+            sys_name=COALESCE(excluded.sys_name, devices.sys_name),
             status=excluded.status,
             last_seen=excluded.last_seen
-    """, (ip, vendor, status, now))
+    """, (ip, info.get("vendor"), info.get("device_type"), info.get("sysName"),
+          info.get("status", "unknown"), now))
     await db.commit()
 
 
@@ -104,24 +119,26 @@ async def store_log_async(event_data: dict):
         if isinstance(ts, datetime):
             ts_str = ts.isoformat()
         else:
-            ts_str = str(ts) if ts else datetime.utcnow().isoformat()
+            ts_str = str(ts) if ts else datetime.now(timezone.utc).isoformat()
 
         await db.execute("""
-            INSERT INTO ids_alerts (timestamp, alert_type, source, threat_level, target_ip, message)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO ids_alerts (timestamp, alert_type, source, threat_level, target_ip, message, src_ip, src_mac)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             ts_str,
             event_data.get("type", "UNKNOWN"),
             event_data.get("source", "unknown"),
             event_data.get("threatLevel", "info"),
             event_data.get("ip", "0.0.0.0"),
-            event_data.get("message", "")
+            event_data.get("message", ""),
+            event_data.get("src_ip"),
+            event_data.get("src_mac")
         ))
         await db.commit()
     except asyncio.CancelledError:
         raise
     except Exception as e:
-        print(f"[DB ERROR] Błąd zapisu alertu IDS: {e}")
+        logger.error("Failed to store IDS alert: %s", e)
 
 
 async def store_full_metrics_async(ip: str, performance: dict, interfaces: list):
@@ -182,4 +199,4 @@ async def store_full_metrics_async(ip: str, performance: dict, interfaces: list)
     except asyncio.CancelledError:
         raise
     except Exception as e:
-        print(f"[DB ERROR] Błąd masowego zapisu metryk dla {ip}: {e}")
+        logger.error("Failed to store metrics for %s: %s", ip, e)

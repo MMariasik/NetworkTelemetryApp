@@ -1,11 +1,14 @@
+import logging
 from scapy.all import ARP, Ether, srp
 
+logger = logging.getLogger("NTA.scanner")
+
 def scanForDevices(interface_map: dict) -> list:
-    print(f"[SS] Starting a multi-threaded ARP scan on {len(interface_map)} subinterfaces")
+    logger.info("Starting an ARP scan on %d subinterfaces", len(interface_map))
     clients = []
     
     for iface, target_cidr in interface_map.items():
-        print(f"[SS] Scanning network {target_cidr} via native interface {iface}...")
+        logger.info("Scanning network %s via native interface %s", target_cidr, iface)
         
         arp = ARP(pdst=target_cidr)
         ether = Ether(dst="ff:ff:ff:ff:ff:ff")
@@ -18,11 +21,5 @@ def scanForDevices(interface_map: dict) -> list:
     
     unique_clients = {client['ip']: client for client in clients}.values()
     
-    print(f"[SS] Scan completed. Found {len(unique_clients)} unique devices (L2).")
+    logger.info("Scan completed. Found %d unique devices (L2)", len(unique_clients))
     return list(unique_clients)
-
-def printDevices(devices: list):
-    print("Available devices in the network:")
-    print("IP" + " "*18+"MAC")
-    for client in devices:
-        print("{:16}    {}".format(client['ip'], client['mac']))

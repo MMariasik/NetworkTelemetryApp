@@ -2,6 +2,7 @@
 # this file prepares network interfaces for application operations
 # here tap0 is a trunk interface that handles all VLANS inside LAN (avoiding shadowIT)
 # and tap0.999 is a promisc on, only listening for mirrored ip frames 
+# VLAN numbers and subnets must match VLAN_INTERFACES / SPAN_INTERFACE in startup_config.py
 
 sudo ip link set tap0 up
 

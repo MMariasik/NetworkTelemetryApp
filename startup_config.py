@@ -1,10 +1,22 @@
-# config.py
+# startup_config.py
+# The ONE place that describes the network. interface_setup.sh creates the same
+# interfaces on the host - keep the VLAN numbers and subnets of both files in sync.
 
+# Every VLAN subinterface the NTA is attached to, its subnet and its role:
+#   mgmt    - admins; may legitimately use SSH/Telnet/SMB towards other VLANs
+#             (used only to raise thresholds, never to skip analysis)
+#   iot     - (often unmanaged) IoT devices; traffic FROM here gets the strictest rules
+#   workers - ordinary user devices
 VLAN_INTERFACES = {
-    'tap0.10': '192.168.10.0/24',  # Management VLAN
-    'tap0.20': '192.168.20.0/24',  # Workers VLAN
-    'tap0.30': '192.168.30.0/24'   # IoT VLAN
+    'tap0.10': {'network': '192.168.10.0/24', 'role': 'mgmt'},
+    'tap0.20': {'network': '192.168.20.0/24', 'role': 'workers'},
+    'tap0.30': {'network': '192.168.30.0/24', 'role': 'iot'},
 }
+
+# Derived from VLAN_INTERFACES - do not edit by hand
+VLAN_NETWORKS = {iface: vlan['network'] for iface, vlan in VLAN_INTERFACES.items()}
+IOT_NETWORKS = [vlan['network'] for vlan in VLAN_INTERFACES.values() if vlan['role'] == 'iot']
+MGMT_NETWORKS = [vlan['network'] for vlan in VLAN_INTERFACES.values() if vlan['role'] == 'mgmt']
 
 SPAN_INTERFACE = 'tap0.999'
 
@@ -85,7 +97,6 @@ OIDS = {
 
 VENDOR_MAP = {
     "Cisco": "Cisco IOS/Nexus",
-    "NX-OS": "Cisco Nexus",
     "Linux": "Linux/Unix Server",
     "MikroTik": "MikroTik RouterOS",
     "Windows": "Windows Server",
@@ -101,3 +112,104 @@ BANNER = """
     ██║ ╚████║   ██║   ██║  ██║              ██║ ╚████║██║██████╔╝██║  ██║███████║
     ╚═╝  ╚═══╝   ╚═╝   ╚═╝  ╚═╝              ╚═╝  ╚═══╝╚═╝╚═════╝ ╚═╝  ╚═╝╚══════╝
     """
+
+# ============================================================================
+#  IDS - IoT ATTACK DETECTION (packet analysis)
+# ============================================================================
+
+# Authorised DHCP servers / relays (IP). Any other DHCP OFFER/ACK = rogue DHCP.
+# Empty list = learn the first server seen and treat any other one as rogue.
+TRUSTED_DHCP_SERVERS = []
+
+# Same alert (type + attacker + target) is written at most once per cooldown
+ALERT_COOLDOWN_SEC = 30
+
+# Warm-up (seconds): right after start the sensor/scanner generates a big traffic burst,
+# and the moving-average baseline is still empty, so everything looks like a 20x spike.
+# During warm-up the detectors KEEP LEARNING (baselines, ARP cache, trusted DHCP, TTL),
+# but alerts are NOT logged. One-off, affects only live capture (replay sets it to 0).
+WARMUP_SEC = 30
+
+# Detection thresholds. Window = seconds, count = events inside the window.
+IDS_THRESHOLDS = {
+    # Brute force on admin services (Mirai-style Telnet/SSH)
+    "bruteforce_window": 30,
+    "bruteforce_local": 10,         # attempts from internal VLANs
+    "bruteforce_external": 4,       # attempts from outside the LAN
+    "bruteforce_ports": [21, 22, 23, 2323, 445],
+
+    # Reconnaissance
+    "scan_window": 10,
+    "scan_unique_ports": 30,        # vertical scan: ports on one host
+    "scan_unique_hosts": 25,        # horizontal scan / sweep: hosts on one port
+    "arp_sweep_unique_targets": 30,
+
+    # Layer 2 / DHCP
+    "mac_flood_window": 10,
+    "mac_flood_new_macs": 200,
+    "dhcp_window": 10,
+    "dhcp_starvation_discovers": 30,  # DISCOVERs with distinct client MACs
+
+    # Per-source floods (attributed to a concrete attacker)
+    "flood_window": 5,
+    "flood_pkts_per_src": 1000,     # SYN / UDP / ICMP / GRE from one source
+    "http_flood_requests": 200,     # HTTP requests from one source to one target
+    "ttl_expiry_pkts": 200,         # packets with TTL <= 1 from one source
+
+    # DNS
+    "dns_window": 30,
+    "dns_water_torture_subdomains": 60,   # unique random subdomains of one domain
+    "dns_tunnel_label_len": 40,           # long encoded label
+    "dns_tunnel_entropy": 3.8,            # entropy of the subdomain part (0-~5.2 for DNS charset)
+    "dns_tunnel_queries": 15,             # suspicious queries in the window
+
+    # C2 beaconing (regular intervals to the same peer)
+    "beacon_min_events": 8,
+    "beacon_min_interval": 2.0,
+    "beacon_max_cv": 0.15,          # coefficient of variation of intervals (low = machine-like)
+
+    # Exfiltration (bytes from one internal host to one external host)
+    "exfil_window": 10,
+    "exfil_bytes": 5 * 1024 * 1024,
+
+    # Abuse of IoT UDP services (SSDP / CoAP / LLMNR responders)
+    "iot_udp_window": 10,
+    "iot_udp_requests": 50,
+    "responder_names": 3,
+
+    # Volumetric / aggregate traffic (volumetricDetectors.py) - no single attacker
+    "volume_long_window": 300,      # baseline: average PPS over the last 5 minutes
+    "volume_short_window": 5,       # current rate: average PPS over the last 5 seconds
+    "volume_multiplier": 20.0,      # spike = current rate > 20x baseline
+    "volume_min_baseline_pps": 5,   # ignore spikes on an almost idle network
+    "structure_window": 5,          # TCP structure is evaluated in 5-second windows
+    "syn_flood_min_syn": 150,       # SYNs in the window before the SYN/ACK ratio matters
+    "syn_ack_max_ratio": 5.0,       # more SYN than 5x ACK = connections are not answered
+    "syn_flood_high_volume": 500,   # SYNs in the window even with a normal ratio
+    "ddos_min_packets": 500,        # TCP packets in the window for the dispersion check
+    "ddos_unique_src_ratio": 0.7,   # >70% of packets from different source IPs = botnet
+}
+
+# External peers (IP) that IoT devices legitimately poll at fixed intervals (vendor cloud,
+# NTP, update servers). Excluded from C2 beaconing detection to avoid false positives.
+BEACON_ALLOWLIST = []
+
+# Hosts allowed to actively scan the network (the NTA's own ARP/host discovery,
+# admin tools). This suppresses ONLY active-scan alerts (ARP sweep, TCP/UDP port
+# scan, host sweep) for these hosts. Spoofing, floods, brute-force and all other
+# detection stays FULLY active for them - so this is not a hole for ARP spoofing,
+# which is detected on ARP replies (op=2), not on the sweep.
+# Full IP+MAC pairs allowed to scan (tight: a partial clone of just the MAC or just
+# the IP is NOT allowlisted and is flagged as impersonation of the NTA). The NTA's own
+# per-interface (IP, MAC) pairs are auto-added at runtime when AUTODETECT_OWN_MACS.
+SCANNER_IDENTITIES = []  # e.g. [('192.168.30.2', 'aa:bb:cc:dd:ee:ff')]
+# Looser fallback for admin tools where you don't want to pin the pair (use sparingly):
+SCANNER_IPS = []
+SCANNER_MACS = []
+AUTODETECT_OWN_MACS = True
+
+# Ports of admin services that an IoT device should never connect to in another VLAN
+LATERAL_PORTS = [22, 23, 135, 139, 445, 3389, 5985]
+
+# Ports whose payload head (first bytes) is extracted by the sniffer for L7 signatures
+L7_INSPECT_PORTS = [23, 2323, 69, 80, 8080, 1883, 502, 554, 1900, 5683]
