@@ -36,6 +36,11 @@ class AlertManager:
                             "(suppressed %d start-up alert(s)).", self.warmup_sec, self.suppressed_in_warmup)
         return False
 
+    def check_warmup(self):
+        """Evaluate the warm-up timeout even when no alert is emitted, so the completion
+        log fires on time (the flag flips in _in_warmup) instead of lazily at the first alert."""
+        self._in_warmup()
+
     def accept(self, alert: dict) -> bool:
         if self._in_warmup():
             self.suppressed_in_warmup += 1

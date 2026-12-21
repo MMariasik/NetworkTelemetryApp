@@ -39,6 +39,7 @@ class PacketAnalyzerManager:
 
         try:
             while self.running:
+                self.alerts.check_warmup()   # przelacz + zaloguj koniec warmupu na czas, nawet bez ruchu
                 try:
                     batch = await asyncio.to_thread(self._get_batch)
                 except queue.Empty:
