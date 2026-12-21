@@ -1,28 +1,13 @@
-"""
-Volumetric (aggregate) detectors: they look at the traffic as a whole, not at one attacker.
-
-They catch what the per-source detectors in iotDetectors.py cannot: a distributed attack
-where every single bot stays below the per-source thresholds, but the sum is a flood.
-The alert therefore names no attacker (src_ip / src_mac = None).
-
-Same interface as every other detector (process(pkt) -> list of alerts) and the same clock:
-the packet timestamp. Time windows are closed when the first packet of the NEXT window
-arrives, so the code works identically on live traffic and on replayed PCAP files.
-"""
 from collections import deque
 
 from _NetTrafic.iotDetectors import Detector, T, make_alert
 
 
 def aggregate_alert(alert_type, level, now, message):
-    """Alert about the traffic as a whole: make_alert() on an empty packet gives
-    src_ip = src_mac = None (no single attacker) and target 0.0.0.0"""
     return make_alert(alert_type, level, {"packet_time": now}, message)
 
 
 class VolumetricSpikeDetector(Detector):
-    """Sudden traffic spike: packets per second in the short window are many times higher
-    than the long-term average (formerly MovingAverageDetector)."""
     name = "volumetric_spike"
 
     def __init__(self, netmap):
@@ -78,10 +63,6 @@ class VolumetricSpikeDetector(Detector):
 
 
 class TrafficStructureDetector(Detector):
-    """TCP traffic structure in fixed windows (formerly StructuralAnomalyDetector):
-    - SYN/ACK asymmetry: many connection attempts the server does not answer (SYN flood)
-    - SYN volume: huge number of SYNs even when the server still answers them
-    - source dispersion: most packets come from different IPs (botnet / spoofed DDoS)"""
     name = "traffic_structure"
 
     def __init__(self, netmap):
@@ -119,7 +100,6 @@ class TrafficStructureDetector(Detector):
         return alerts
 
     def _once(self, condition, active):
-        """True only on the first window in which the condition holds"""
         if not active:
             self.alerting[condition] = False
             return False

@@ -3,12 +3,13 @@ import statistics
 from collections import Counter, defaultdict, deque
 
 from startup_config import (IDS_THRESHOLDS, IOT_NETWORKS, MGMT_NETWORKS, VLAN_NETWORKS,
-                            TRUSTED_DHCP_SERVERS, LATERAL_PORTS, BEACON_ALLOWLIST,
+                            TRUSTED_DHCP_SERVERS, TRUSTED_ICMP_SOURCES, LATERAL_PORTS, BEACON_ALLOWLIST,
                             SCANNER_IPS, SCANNER_MACS, SCANNER_IDENTITIES,
                             AUTODETECT_OWN_MACS, SPAN_INTERFACE)
 from _NetTrafic.MySnifferClass import shannon_entropy
 
 T = IDS_THRESHOLDS
+_TRUSTED_ICMP = set(TRUSTED_ICMP_SOURCES)   # bramy HSRP: nie alarmuj ICMP_FLOOD na nie
 
 
 # ============================================================================
@@ -266,23 +267,45 @@ class BruteForceDetector(Detector):
     """Repeated connection attempts to admin services (Telnet/SSH/FTP/SMB).
     Traffic from internal VLANs is analysed too (compromised IoT device), only with a higher threshold."""
     name = "bruteforce"
+    TELNET_PORTS = {23, 2323}
 
     def __init__(self, netmap):
         super().__init__(netmap)
         self.ports = set(T["bruteforce_ports"])
         self.attempts = WindowedUnique(T["bruteforce_window"])
+        self.logins = WindowedUnique(T["bruteforce_window"])   # telnet: cleartext login attempts
 
-    def process(self, pkt):
-        if pkt.get("protocol") != "TCP" or pkt.get("tcp_flags") != "S" or pkt.get("dst_port") not in self.ports:
-            return []
-        src, dst, port, now = pkt["src_ip"], pkt["dst_ip"], pkt["dst_port"], pkt["packet_time"]
-        _, attempts = self.attempts.add((src, dst, port), pkt.get("src_port"), now)
+    def _limit(self, src):
         local = self.net.is_internal(src)
         limit = T["bruteforce_local"] if local else T["bruteforce_external"]
         if self.net.is_mgmt(src):
             limit *= 3                         # admins legitimately open many sessions
+        return limit, local
+
+    def process(self, pkt):
+        if pkt.get("protocol") != "TCP":
+            return []
+        src, dst, port, now = pkt.get("src_ip"), pkt.get("dst_ip"), pkt.get("dst_port"), pkt.get("packet_time")
+
+        # Telnet (cleartext): one attempt can reuse a single connection, so SYN-counting
+        # under-reports it. Count the client's actual credential submissions instead.
+        if port in self.TELNET_PORTS and pkt.get("payload_head"):
+            limit, local = self._limit(src)
+            _, submissions = self.logins.add((src, dst, port), pkt.get("src_port"), now)
+            if submissions == limit:
+                origin = "internal host (possibly compromised IoT device)" if local else "external host"
+                return [make_alert("TELNET_BRUTE_FORCE", "high", pkt,
+                    f"Telnet brute force suspected: {submissions} login attempts from {origin} "
+                    f"{src} to {dst}:{port} within {T['bruteforce_window']}s.")]
+            return []
+
+        # SSH / FTP / SMB: connection-based (payload encrypted/binary - attempts not visible)
+        if pkt.get("tcp_flags") != "S" or port not in self.ports or port in self.TELNET_PORTS:
+            return []
+        _, attempts = self.attempts.add((src, dst, port), pkt.get("src_port"), now)
+        limit, local = self._limit(src)
         if attempts == limit:
-            service = {21: "FTP", 22: "SSH", 23: "Telnet", 2323: "Telnet", 445: "SMB"}.get(port, str(port))
+            service = {21: "FTP", 22: "SSH", 445: "SMB"}.get(port, str(port))
             origin = "internal host (possibly compromised IoT device)" if local else "external host"
             return [make_alert(f"{service.upper()}_BRUTE_FORCE", "high", pkt,
                 f"{service} brute force suspected: {attempts} connection attempts from {origin} "
@@ -438,7 +461,7 @@ class FloodDetector(Detector):
         kind = self._kind(pkt)
         if kind and not pkt.get("dns_qname"):
             _, count = self.by_ip.add((src, dst, kind), 1, now)
-            if count == T["flood_pkts_per_src"]:
+            if count == T["flood_pkts_per_src"] and not (kind == "ICMP" and src in _TRUSTED_ICMP):
                 alerts.append(make_alert(f"{kind}_FLOOD_FROM_SOURCE", "high", pkt,
                     f"{kind} flood: {count} packets from {src} to {dst} within {T['flood_window']}s."))
             # Spoofed sources: many IPs behind one MAC in the local segment
@@ -477,9 +500,9 @@ class FragmentDetector(Detector):
     def process(self, pkt):
         if not pkt.get("ip_mf") and not pkt.get("ip_frag"):
             return []
-        key = (pkt["src_ip"], pkt["dst_ip"], pkt.get("ip_id"), pkt.get("ip_proto_num"))
+        key = (pkt["src_ip"], pkt["dst_ip"], pkt.get("ip_id"))
         start = pkt["ip_frag"] * 8
-        end = start + max(pkt.get("payload_len", 0), 1)
+        end = start + max(pkt.get("ip_payload_len", 0), 1)
         _, ranges = self.frags.get(key, (0, []))
         overlap = any(start < r_end and r_start < end for r_start, r_end in ranges)
         ranges.append((start, end))

@@ -1,0 +1,11 @@
+{% macro level(l) -%}<span class="lvl lvl-{{ l }}"><i aria-hidden="true"></i>{{ l }}</span>{%- endmacro %}
+{% macro alert_rows(rows) -%}
+{% for a in rows %}<tr>
+  <td class="ts"><small>{{ short_ts(a.timestamp) }}</small></td><td>{{ level(a.threat_level) }}</td>
+  <td><a href="{{ url_for('alert_detail', alert_id=a.id) }}">{{ a.alert_type }}</a></td>
+  <td class="mono">{{ a.src_ip or '' }}</td><td class="mono">{{ a.target_ip or '' }}</td>
+</tr>{% else %}<tr><td colspan="5" class="muted">Brak alertów.</td></tr>{% endfor %}
+{%- endmacro %}
+{% macro range_select(hours) -%}
+<select name="hours">{% for h, label in ranges %}<option value="{{ h }}" {{ 'selected' if h == hours }}>{{ label }}</option>{% endfor %}</select>
+{%- endmacro %}

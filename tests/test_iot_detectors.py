@@ -13,7 +13,7 @@ import tempfile
 import unittest
 
 from scapy.all import (ARP, BOOTP, DHCP, DNS, DNSQR, DNSRR, ICMP, IP, TCP, UDP, Ether, GRE, Raw,
-                       wrpcap)
+                        wrpcap)
 
 from scapy.layers.llmnr import LLMNRResponse
 
@@ -139,8 +139,12 @@ class TestIotSignatures(unittest.TestCase):
         self.assertAlert(pkts, "MIRAI_SCAN_FINGERPRINT")
 
     def test_brute_telnet_from_iot_vlan(self):
-        # The bug fixed in this version: traffic from a local VLAN was ignored
-        pkts = [eth() / IP(src=ATTACKER, dst=IOT_DEV) / TCP(sport=41000 + i, dport=23, flags="S") for i in range(15)]
+        # Telnet brute = powtarzane proby logowania (dane klienta), nie gole SYN-y. Nowy detektor
+        # liczy segmenty z danymi na :23 (jedno polaczenie bywa reuzywane), jak Mirai-loop w playbooku.
+        creds = [b"root\r\n", b"admin\r\n", b"12345\r\n", b"root\r\n", b"pass\r\n", b"admin\r\n",
+                 b"guest\r\n", b"1234\r\n", b"root\r\n", b"toor\r\n", b"admin\r\n", b"support\r\n"]
+        pkts = [eth() / IP(src=ATTACKER, dst=IOT_DEV) / TCP(sport=41000 + i, dport=23, flags="PA") / Raw(c)
+                for i, c in enumerate(creds)]
         self.assertAlert(pkts, "TELNET_BRUTE_FORCE")
 
     def test_brute_ssh(self):
@@ -218,6 +222,13 @@ class TestIotSignatures(unittest.TestCase):
         pkts = [eth() / IP(src=ATTACKER, dst=IOT_DEV) / ICMP() for _ in range(1100)]
         self.assertAlert(pkts, "ICMP_FLOOD_FROM_SOURCE")
 
+    def test_icmp_flood_from_gateway_suppressed(self):
+        # Brama HSRP (.1/.2/.3) generuje duzo ICMP routujac flood - skutek ataku, nie napastnik.
+        # ICMP_FLOOD_FROM_SOURCE nie powinien na nia padac (TRUSTED_ICMP_SOURCES).
+        pkts = [eth() / IP(src=GW, dst=IOT_DEV) / ICMP() for _ in range(1100)]
+        alerts = run(stamp(background() + pkts))
+        self.assertNotIn("ICMP_FLOOD_FROM_SOURCE", {a["type"] for a in alerts})
+
     def test_http_flood(self):
         req = b"GET / HTTP/1.1\r\nHost: cam\r\n\r\n"
         pkts = [eth() / IP(src=ATTACKER, dst=IOT_DEV) / TCP(sport=30000 + i, dport=80, flags="PA") / Raw(req) for i in range(250)]
@@ -228,8 +239,10 @@ class TestIotSignatures(unittest.TestCase):
         self.assertAlert(pkts, "TTL_EXPIRY_FLOOD")
 
     def test_overlapping_fragments(self):
-        pkts = [eth() / IP(src=ATTACKER, dst=IOT_DEV, id=777, flags="MF", frag=0, proto=17) / Raw(b"A" * 24),
-                eth() / IP(src=ATTACKER, dst=IOT_DEV, id=777, frag=1, proto=17) / Raw(b"B" * 24)]
+        # Realistyczny teardrop/Ripple20: frag1 niesie naglowek UDP, frag2 bez proto (scapy -> 0),
+        # offset 2*8=16 nachodzi na ladunek IP frag1 [0,24). Odtwarza scn_overlap_frags z playbooka.
+        pkts = [eth() / IP(src=ATTACKER, dst=IOT_DEV, id=777, flags="MF", frag=0) / UDP(dport=53) / Raw(b"A" * 16),
+                eth() / IP(src=ATTACKER, dst=IOT_DEV, id=777, frag=2) / Raw(b"B" * 24)]
         self.assertAlert(pkts, "IP_FRAGMENT_OVERLAP")
 
     def test_ip_in_ip(self):

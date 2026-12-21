@@ -119,7 +119,16 @@ BANNER = """
 
 # Authorised DHCP servers / relays (IP). Any other DHCP OFFER/ACK = rogue DHCP.
 # Empty list = learn the first server seen and treat any other one as rogue.
-TRUSTED_DHCP_SERVERS = []
+# HSRP gateway owns .1/.2/.3 per subnet and may answer DHCP/ARP on all three,
+# so all three are authorised to avoid false ROGUE_DHCP_SERVER alerts.
+TRUSTED_DHCP_SERVERS = ['192.168.30.1', '192.168.30.2', '192.168.30.3']
+
+# Bramy HSRP (.1/.2/.3 na kazda routowana podsiec) w trakcie routowania floodu legalnie
+# generuja duzo ICMP (redirect, time-exceeded, unreachable, echo) - to SKUTEK ataku, nie
+# nowy napastnik. Dla tych zrodel tlumimy ICMP_FLOOD_FROM_SOURCE (analogicznie do rogue-DHCP).
+TRUSTED_ICMP_SOURCES = ['192.168.10.1', '192.168.10.2', '192.168.10.3',
+                        '192.168.20.1', '192.168.20.2', '192.168.20.3',
+                        '192.168.30.1', '192.168.30.2', '192.168.30.3']
 
 # Same alert (type + attacker + target) is written at most once per cooldown
 ALERT_COOLDOWN_SEC = 30
@@ -213,3 +222,17 @@ LATERAL_PORTS = [22, 23, 135, 139, 445, 3389, 5985]
 
 # Ports whose payload head (first bytes) is extracted by the sniffer for L7 signatures
 L7_INSPECT_PORTS = [23, 2323, 69, 80, 8080, 1883, 502, 554, 1900, 5683]
+
+# --- WEB PANEL (_WebUI) ---
+# Separate, read-only process: ./NTA/bin/python3 -m _WebUI (see _WebUI/__main__.py).
+# It binds to the NTA address on `interface` (or `host`, if set) and answers only clients
+# from `allowed_networks` (+ localhost). No login yet, so keep this list to MGMT only.
+WEBUI = {
+    'interface': 'tap0.10',
+    'host': None,                       # explicit bind address, overrides `interface`
+    'port': 8080,
+    'allowed_networks': MGMT_NETWORKS,
+    'https': False,                     # True = HTTPS with the files below
+    'cert_file': 'certs/webui.crt',
+    'key_file': 'certs/webui.key',
+}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}urządzenia{% endblock %}
+{% block body %}
+<section class="card">
+  <h2>Urządzenia wykryte przez NTA <small class="muted">({{ devices|length }})</small></h2>
+  <table><thead><tr><th>IP</th><th>Nazwa (sysName)</th><th>Vendor</th><th>Typ</th><th>Status</th><th>Ostatnio widziane (UTC)</th><th></th></tr></thead><tbody>
+  {% for d in devices %}<tr>
+    <td class="mono">{{ d.ip }}</td><td>{{ d.sys_name or '—' }}</td><td>{{ d.vendor or '—' }}</td><td>{{ d.device_type or '—' }}</td>
+    <td>{% if d.status == 'up' %}<span class="lvl lvl-good"><i></i>dostępne</span>{% else %}<span class="lvl"><i></i>{{ d.status or '—' }}</span>{% endif %}</td>
+    <td><small>{{ short_ts(d.last_seen) }}</small></td>
+    <td><a href="{{ url_for('alerts', ip=d.ip) }}">alerty</a> · <a href="{{ url_for('metrics', ip=d.ip) }}">metryki</a></td>
+  </tr>{% else %}<tr><td colspan="7" class="muted">Brak urządzeń w bazie.</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+{% endblock %}

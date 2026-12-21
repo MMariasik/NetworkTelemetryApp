@@ -1,0 +1,51 @@
+{% extends "base.html" %}{% from "_macros.html" import level, alert_rows, range_select with context %}
+{% block head %}<meta http-equiv="refresh" content="30">{% endblock %}
+{% block title %}pulpit{% endblock %}
+{% block body %}
+<form class="filters" method="get">Zakres: {{ range_select(hours) }} <button type="submit">Pokaż</button>
+  <span class="muted">odświeżanie co 30 s</span></form>
+<section class="tiles">
+  {% for l in level_order[:3] %}
+  <div class="tile"><div class="num">{{ levels.get(l, 0) }}</div><div class="lab">{{ level(l) }} alerty w zakresie</div></div>
+  {% endfor %}
+  <div class="tile"><div class="num">{{ in_range }}<small> / {{ total }}</small></div><div class="lab">alerty w zakresie / łącznie w bazie</div></div>
+  <div class="tile"><div class="num">{{ dev.get('up', 0) }}<small> / {{ dev.values()|sum }}</small></div><div class="lab">urządzenia dostępne / w bazie</div></div>
+  <div class="tile"><div class="num small-num">{{ short_ts(last.timestamp)[11:] if last else '–' }}</div><div class="lab">ostatni alert{% if last %}: {{ last.alert_type }}{% endif %}</div></div>
+</section>
+
+<section class="grid2">
+  <div class="card">
+    <h2>Alerty w czasie</h2>
+    <div id="timeline" class="chart"></div>
+  </div>
+  <div class="card">
+    <h2>Najczęstsze typy alertów</h2>
+    <div id="bytype" class="chart"></div>
+  </div>
+</section>
+
+<section class="grid2 wide-left">
+  <div class="card">
+    <h2>Ostatnie alerty</h2>
+    <table><thead><tr><th>Czas</th><th>Poziom</th><th>Typ</th><th>Źródło</th><th>Cel</th></tr></thead>
+    <tbody>{{ alert_rows(recent) }}</tbody></table>
+    <p><a href="{{ url_for('alerts') }}">wszystkie alerty →</a></p>
+  </div>
+  <div class="card">
+    <h2>Najaktywniejsze źródła alertów</h2>
+    <table><thead><tr><th>Adres źródłowy</th><th>Alerty w zakresie</th></tr></thead><tbody>
+    {% for s in sources %}<tr><td class="mono"><a href="{{ url_for('alerts', ip=s.src_ip) }}">{{ s.src_ip }}</a></td><td>{{ s.n }}</td></tr>
+    {% else %}<tr><td colspan="2" class="muted">Brak alertów w zakresie.</td></tr>{% endfor %}</tbody></table>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='charts.js') }}"></script>
+<script>
+fetch("{{ url_for('api_timeline') }}?hours={{ hours|int }}").then(r => r.json()).then(d => {
+  NtaCharts.timeBars(document.getElementById("timeline"),
+    d.points.map(p => ({x: new Date(p[0]), y: p[1]})), {unit: "alertów", stepMs: d.step_ms, from: new Date(d.since)});
+  NtaCharts.hBars(document.getElementById("bytype"), d.by_type.map(r => ({label: r.alert_type, value: r.n})));
+});
+</script>
+{% endblock %}

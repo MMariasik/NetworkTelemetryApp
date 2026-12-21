@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% from "_macros.html" import level, alert_rows with context %}
+{% block title %}alert {{ a.id }}{% endblock %}
+{% block body %}
+<section class="card">
+  <h2>Alert #{{ a.id }} — {{ a.alert_type }} {{ level(a.threat_level) }}</h2>
+  <dl class="kv">
+    <dt>Czas</dt><dd>{{ short_ts(a.timestamp) }}</dd>
+    <dt>Źródło ataku</dt><dd class="mono">{{ a.src_ip or 'n/a' }} ({{ a.src_mac or 'n/a' }})</dd>
+    <dt>Cel</dt><dd class="mono">{{ a.target_ip or 'n/a' }}</dd>
+    <dt>Moduł wykrywający</dt><dd>{{ a.source }}</dd>
+    <dt>Opis</dt><dd>{{ a.message }}</dd>
+  </dl>
+</section>
+{% if a.src_ip %}
+<section class="card"><h2>Ostatnie alerty z udziałem {{ a.src_ip }}</h2>
+<table><thead><tr><th>Czas</th><th>Poziom</th><th>Typ</th><th>Źródło</th><th>Cel</th></tr></thead>
+<tbody>{{ alert_rows(same_src) }}</tbody></table>
+<p><a href="{{ url_for('alerts', ip=a.src_ip) }}">wszystkie →</a></p>
+</section>
+{% endif %}
+{% endblock %}

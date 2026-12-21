@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% from "_macros.html" import level with context %}
+{% block title %}alerty{% endblock %}
+{% block body %}
+<section class="card">
+  <h2>Alerty IDS <small class="muted">({{ total }})</small></h2>
+  <form class="filters" method="get">
+    <select name="type"><option value="">wszystkie typy</option>{% for t in types %}<option {{ 'selected' if filters.type == t }}>{{ t }}</option>{% endfor %}</select>
+    <select name="level"><option value="">każdy poziom</option>{% for l in levels %}<option {{ 'selected' if filters.level == l }}>{{ l }}</option>{% endfor %}</select>
+    <input name="ip" placeholder="adres IP" value="{{ filters.ip or '' }}">
+    <button type="submit">Filtruj</button> <a href="{{ url_for('alerts') }}">wyczyść</a>
+  </form>
+  <table><thead><tr><th>ID</th><th>Czas (UTC)</th><th>Poziom</th><th>Typ</th><th>Źródło</th><th>Cel</th><th>Opis</th></tr></thead><tbody>
+  {% for a in rows %}<tr>
+    <td><a href="{{ url_for('alert_detail', alert_id=a.id) }}">{{ a.id }}</a></td>
+    <td class="ts"><small>{{ short_ts(a.timestamp) }}</small></td>
+    <td>{{ level(a.threat_level) }}</td><td>{{ a.alert_type }}</td>
+    <td class="mono">{{ a.src_ip or '' }}<br><small>{{ a.src_mac or '' }}</small></td>
+    <td class="mono">{{ a.target_ip or '' }}</td><td><small>{{ (a.message or '')[:160] }}{% if (a.message or '')|length > 160 %}…{% endif %}</small></td>
+  </tr>{% else %}<tr><td colspan="7" class="muted">Brak alertów.</td></tr>{% endfor %}
+  </tbody></table>
+  <p class="pager">{% if page > 1 %}<a href="{{ url_for('alerts', page=page-1, **filters) }}">← nowsze</a>{% endif %}
+    strona {{ page }} / {{ pages }}
+    {% if page < pages %}<a href="{{ url_for('alerts', page=page+1, **filters) }}">starsze →</a>{% endif %}</p>
+</section>
+{% endblock %}

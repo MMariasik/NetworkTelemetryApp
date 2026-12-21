@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{% block head %}{% endblock %}
+<title>NTA - {% block title %}panel{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="{{ url_for('dashboard') }}">NTA <span>IDS</span></a>
+  <nav>
+    <a href="{{ url_for('dashboard') }}" class="{{ 'on' if request.endpoint == 'dashboard' }}">Pulpit</a>
+    <a href="{{ url_for('alerts') }}" class="{{ 'on' if request.endpoint in ('alerts', 'alert_detail') }}">Alerty</a>
+    <a href="{{ url_for('devices') }}" class="{{ 'on' if request.endpoint == 'devices' }}">Urządzenia</a>
+    <a href="{{ url_for('metrics') }}" class="{{ 'on' if request.endpoint == 'metrics' }}">Metryki</a>
+  </nav>
+  <span class="mode" title="Panel nie może niczego zmienić w bazie ani w silniku">tylko odczyt</span>
+</header>
+<main>
+  {% if not db_ok %}<p class="flash error">Brak bazy _DB/NTA.db - uruchom najpierw silnik NTA.</p>{% endif %}
+  {% block body %}{% endblock %}
+</main>
+<footer>Panel działa jako osobny proces i tylko odczytuje bazę silnika NTA. Czasy w UTC.</footer>
+{% block scripts %}{% endblock %}
+</body>
+</html>

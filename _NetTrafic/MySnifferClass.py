@@ -1,12 +1,22 @@
 import math
 import logging
 from collections import Counter
-from scapy.all import AsyncSniffer, IP, TCP, UDP, ICMP, ARP, DNSQR, BOOTP, DHCP
+from scapy.all import AsyncSniffer, IP, TCP, UDP, ICMP, ARP, DNS, DNSQR, BOOTP, DHCP, split_layers
 from startup_config import L7_INSPECT_PORTS
 
 # How many payload bytes are copied for L7 signatures (MQTT, HTTP, Modbus, CoAP...)
 PAYLOAD_HEAD_LEN = 256
 L7_PORTS = set(L7_INSPECT_PORTS)
+
+# Real DNS / LLMNR / mDNS queries are small. Scapy auto-dissects EVERY UDP/53,5353,5355 payload
+# as DNS, so a garbage UDP flood to :53 costs ~4 ms/packet to mis-parse (huge fake qdcount) and
+# blinds the live sniffer. Unbind that auto-dissection and parse DNS ourselves, only for
+# sanely-sized payloads.
+DNS_PORTS = (53, 5353, 5355)
+DNS_MAX_PARSE_LEN = 512          # classic DNS-over-UDP limit (RFC 1035); floods are larger
+for _p in DNS_PORTS:
+    split_layers(UDP, DNS, dport=_p)
+    split_layers(UDP, DNS, sport=_p)
 
 logger = logging.getLogger("NTA.sniffer")
 
@@ -23,8 +33,6 @@ def shannon_entropy(data) -> float:
 
 class MySniffer:
     def __init__(self, interface, packetanalyzer_queue):
-        """interface - live capture interface (SPAN/RSPAN).
-        PCAP files are replayed with tests/replay_pcap.py, which calls extract_features() directly."""
         self.packetanalyzer_queue = packetanalyzer_queue
         self.sniffer = AsyncSniffer(iface=interface, prn=self.detailed_callback, store=0)
         self.sniffer.start()
@@ -49,7 +57,6 @@ class MySniffer:
 
     @staticmethod
     def extract_features(packet):
-        """scapy packet -> flat dict of features used by the detectors (no capture needed)"""
         # L2
         src_mac = packet.src if hasattr(packet, "src") else None
         dst_mac = packet.dst if hasattr(packet, "dst") else None
@@ -60,6 +67,7 @@ class MySniffer:
         icmp_type, icmp_code = None, None
         arp_op, arp_psrc, arp_hwsrc, arp_pdst = None, None, None, None
         ip_ttl, ip_proto_num, ip_id, ip_mf, ip_frag = None, None, None, 0, 0
+        ip_payload_len = 0
         payload_len = 0
         payload_entropy = 0.0
         payload_head = b""
@@ -78,13 +86,21 @@ class MySniffer:
             ip_id = ip_layer.id
             ip_mf = 1 if ip_layer.flags.MF else 0
             ip_frag = ip_layer.frag              # offset in 8-byte units
+            ip_payload_len = len(ip_layer.payload)
             if ip_layer.payload:
                 payload_len = len(ip_layer.payload)
 
             # Non-first fragments do not carry the L4 header - do not parse them as TCP/UDP
             if ip_frag == 0:
                 # L4
-                if packet.haslayer(TCP):
+                # Tunnels first: the OUTER IP protocol decides the class. A nested TCP/UDP/ICMP
+                # inside a GRE / IP-in-IP packet must NOT reclassify it - otherwise a GRE flood
+                # carrying an inner ICMP is mislabelled as an ICMP flood (and IP-in-IP as ICMP).
+                if ip_proto_num == 47:
+                    protocol = "GRE"
+                elif ip_proto_num == 4:
+                    protocol = "IPIP"
+                elif packet.haslayer(TCP):
                     tcp_layer = packet[TCP]
                     protocol = "TCP"
                     src_port = tcp_layer.sport
@@ -103,15 +119,20 @@ class MySniffer:
                     dst_port = udp_layer.dport
                     payload_len = len(udp_layer.payload)
 
-                    if packet.haslayer(DNSQR):
-                        # DNS, LLMNR (5355) and mDNS (5353) share the same header layout
-                        dns = next((l for l in packet.iterpayloads() if "qr" in l.fields), None)
+                    if (dst_port in DNS_PORTS or src_port in DNS_PORTS) and 0 < payload_len <= DNS_MAX_PARSE_LEN:
+                        # DNS / LLMNR (5355) / mDNS (5353) share one header layout. Auto-dissection
+                        # is unbound above for speed, so parse the payload as DNS ourselves here.
                         try:
-                            dns_qname = packet[DNSQR].qname.decode(errors="ignore").rstrip(".").lower()
+                            dns = DNS(bytes(udp_layer.payload))
                         except Exception:
-                            dns_qname = None
-                        dns_qtype = int(packet[DNSQR].qtype)
-                        dns_is_response = int(dns.qr) if dns is not None else 0
+                            dns = None
+                        if dns is not None and dns.haslayer(DNSQR):
+                            try:
+                                dns_qname = dns[DNSQR].qname.decode(errors="ignore").rstrip(".").lower()
+                            except Exception:
+                                dns_qname = None
+                            dns_qtype = int(dns[DNSQR].qtype)
+                            dns_is_response = int(dns.qr)
                     elif packet.haslayer(DHCP):
                         dhcp_type, dhcp_server_id = MySniffer._dhcp_options(packet)
                         chaddr = packet[BOOTP].chaddr[:6]
@@ -128,11 +149,6 @@ class MySniffer:
                     icmp_payload_bytes = bytes(icmp_layer.payload)
                     payload_len = len(icmp_payload_bytes)
                     payload_entropy = shannon_entropy(icmp_payload_bytes)
-
-                elif ip_proto_num == 47:
-                    protocol = "GRE"
-                elif ip_proto_num == 4:
-                    protocol = "IPIP"
 
         elif packet.haslayer(ARP):
             arp_layer = packet[ARP]
@@ -164,6 +180,7 @@ class MySniffer:
             "ip_id": ip_id,
             "ip_mf": ip_mf,
             "ip_frag": ip_frag,
+            "ip_payload_len": ip_payload_len,
             "payload_len": payload_len,
             "payload_entropy": payload_entropy,
             "payload_head": payload_head,
