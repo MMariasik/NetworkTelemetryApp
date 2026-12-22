@@ -223,6 +223,26 @@ LATERAL_PORTS = [22, 23, 135, 139, 445, 3389, 5985]
 # Ports whose payload head (first bytes) is extracted by the sniffer for L7 signatures
 L7_INSPECT_PORTS = [23, 2323, 69, 80, 8080, 1883, 502, 554, 1900, 5683]
 
+# --- ROLE PROFILES (_NetTrafic/roleProfileDetectors.py) ---
+# The administrator declares what a device is; NTA reports every TCP connection the device
+# STARTS outside the profile of its role. Connections opened TO the device are not checked.
+#   "observe" - violations go only to the program log (use it first, to complete the profile)
+#   "alert"   - violations raise ROLE_PROFILE_VIOLATION (log + database)
+ROLE_PROFILE_MODE = "alert"
+
+# MAC address of the device -> role. Empty = the detector reports nothing.
+DEVICE_ROLES = {
+    '0c:cd:50:91:00:00': 'printer',   # printer on first floor
+    '0c:ab:10:99:00:00': 'hvac',      # hvac of second floor
+}
+
+# Role -> TCP connections it may start. Empty list = it should never start any.
+# Rule format: {'to': '192.168.20.10/32', 'tcp_ports': [587]}   (e.g. scan-to-folder server)
+ROLE_PROFILES = {
+    'printer': [{'to': '192.168.20.10/32', 'tcp_ports': [587]}],  # Can innitiate connection only with PC with IP:192.168.20.10/32 using port 587 (e-mail scans)
+    'hvac': [],                                                   # Should never start any TCP conn
+}
+
 # --- WEB PANEL (_WebUI) ---
 # Separate, read-only process: ./NTA/bin/python3 -m _WebUI (see _WebUI/__main__.py).
 # It binds to the NTA address on `interface` (or `host`, if set) and answers only clients

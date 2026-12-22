@@ -407,6 +407,79 @@ class TestIotSignatures(unittest.TestCase):
             alerts += det.process(pkt)
         self.assertEqual([], alerts)
 
+    # ---------------- Role profiles (roleProfileDetectors.py) ----------------
+    @staticmethod
+    def role_detector(mode="alert", roles=None):
+        from _NetTrafic.iotDetectors import NetworkMap
+        from _NetTrafic.roleProfileDetectors import RoleProfileDetector
+        profiles = {"printer": [{"to": f"{OFFICE}/32", "tcp_ports": [445]}], "hvac": []}
+        roles = {IOT_MAC.upper(): "printer", ATT_MAC: "hvac"} if roles is None else roles
+        return RoleProfileDetector(NetworkMap(), roles=roles, profiles=profiles, mode=mode)
+
+    @staticmethod
+    def feed(detector, packets, step=0.01):
+        alerts = []
+        for i, p in enumerate(packets):
+            pkt = MySnifferExtract(p)
+            pkt["packet_time"] = 1_700_000_000.0 + i * step
+            alerts += detector.process(pkt)
+        return alerts
+
+    @staticmethod
+    def syn(dst, port, flags="S", src=IOT_DEV, mac=IOT_MAC):
+        return eth(mac) / IP(src=src, dst=dst) / TCP(sport=40000, dport=port, flags=flags)
+
+    def test_role_profile_allowed_connection(self):
+        self.assertEqual([], self.feed(self.role_detector(), [self.syn(OFFICE, 445)]))
+
+    def test_role_profile_violation(self):
+        for dst, port in ((OFFICE, 8080), (EXTERNAL, 443), (EXTERNAL, 445)):
+            for flags in ("S", "SEC"):                       # plain SYN and SYN with ECN bits
+                alerts = self.feed(self.role_detector(), [self.syn(dst, port, flags)])
+                self.assertEqual(["ROLE_PROFILE_VIOLATION"], [a["type"] for a in alerts])
+                self.assertEqual((IOT_DEV, IOT_MAC, dst), (alerts[0]["src_ip"], alerts[0]["src_mac"], alerts[0]["ip"]))
+
+    def test_role_profile_empty_allows_nothing(self):
+        alerts = self.feed(self.role_detector(), [self.syn(OFFICE, 445, src=ATTACKER, mac=ATT_MAC)])
+        self.assertEqual(["ROLE_PROFILE_VIOLATION"], [a["type"] for a in alerts])
+
+    def test_role_profile_ignores_device_without_role(self):
+        self.assertEqual([], self.feed(self.role_detector(roles={}), [self.syn(EXTERNAL, 443)]))
+        # the same connection after routing: the frame carries the router's MAC
+        self.assertEqual([], self.feed(self.role_detector(), [self.syn(EXTERNAL, 443, mac=GW_MAC)]))
+
+    def test_role_profile_ignores_answers_and_udp(self):
+        pkts = [eth(GW_MAC, IOT_MAC) / IP(src=OFFICE, dst=IOT_DEV) / TCP(sport=50000, dport=9100, flags="S"),
+                eth(IOT_MAC) / IP(src=IOT_DEV, dst=OFFICE) / TCP(sport=9100, dport=50000, flags="SA"),
+                eth(IOT_MAC) / IP(src=IOT_DEV, dst=OFFICE) / TCP(sport=9100, dport=50000, flags="PA") / Raw(b"ok"),
+                eth(IOT_MAC) / IP(src=IOT_DEV, dst=GW) / UDP(sport=5000, dport=53) /
+                DNS(rd=1, qd=DNSQR(qname="pool.ntp.org"))]
+        self.assertEqual([], self.feed(self.role_detector(), pkts))
+
+    def test_role_profile_observe_mode_only_logs(self):
+        with self.assertLogs("NTA.RoleProfile", "INFO") as logs:
+            detector = self.role_detector("observe")
+            alerts = self.feed(detector, [self.syn(EXTERNAL, 443), self.syn(EXTERNAL, 443), self.syn(EXTERNAL, 80)])
+        self.assertEqual([], alerts)
+        self.assertEqual(2, sum("[observe]" in line for line in logs.output))      # one line per target and port
+
+    def test_role_profile_limits_reports_but_never_goes_silent(self):
+        scan = [self.syn(f"192.168.20.{i}", 8080) for i in range(1, 201)]
+        self.assertEqual(10, len(self.feed(self.role_detector(), scan)))            # 2 s of scanning
+        self.assertEqual(20, len(self.feed(self.role_detector(), scan, step=0.5)))  # 100 s = two windows
+
+    def test_role_profile_rejects_wrong_config(self):
+        with self.assertRaises(ValueError):
+            self.role_detector("alarm")
+        with self.assertRaises(ValueError):
+            self.role_detector(roles={IOT_MAC: "toaster"})
+
+    def test_role_profile_in_full_pipeline(self):
+        from unittest.mock import patch
+        import _NetTrafic.roleProfileDetectors as rp
+        with patch.object(rp, "DEVICE_ROLES", {ATT_MAC: "hvac"}), patch.object(rp, "ROLE_PROFILE_MODE", "alert"):
+            self.assertAlert([self.syn(EXTERNAL, 443, src=ATTACKER, mac=ATT_MAC)], "ROLE_PROFILE_VIOLATION")
+
     # ---------------- No false positives on normal traffic ----------------
     def test_benign_traffic_is_quiet(self):
         rnd = random.Random(4)

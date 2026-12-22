@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from log_config import setup_logging
 from _NetTrafic.MySnifferClass import MySniffer
 from _NetTrafic.iotDetectors import ALL_DETECTORS, NetworkMap
+from _NetTrafic.roleProfileDetectors import ROLE_PROFILE_DETECTORS
 from _NetTrafic.volumetricDetectors import VOLUMETRIC_DETECTORS
 from _Alerts.AlertManager import AlertManager
 
@@ -49,7 +50,7 @@ async def replay(paths, store=False, verbose=True):
         await init_db()
 
     netmap = NetworkMap()
-    detectors = [d(netmap) for d in ALL_DETECTORS + VOLUMETRIC_DETECTORS]
+    detectors = [d(netmap) for d in ALL_DETECTORS + VOLUMETRIC_DETECTORS + ROLE_PROFILE_DETECTORS]
     alerts = ReplayAlertManager(store=store)
     packets = 0
 

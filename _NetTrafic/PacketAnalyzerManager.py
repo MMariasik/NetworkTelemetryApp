@@ -6,6 +6,7 @@ import time
 
 from _Alerts.AlertManager import AlertManager
 from _NetTrafic.iotDetectors import ALL_DETECTORS, NetworkMap
+from _NetTrafic.roleProfileDetectors import ROLE_PROFILE_DETECTORS
 from _NetTrafic.volumetricDetectors import VOLUMETRIC_DETECTORS
 
 logger = logging.getLogger("NTA.PacketAnalyzerManager")
@@ -19,7 +20,8 @@ class PacketAnalyzerManager:
         self.queue = packetanalyzer_queue
         self.running = True
         self.netmap = NetworkMap()
-        self.detectors = [detector(self.netmap) for detector in ALL_DETECTORS + VOLUMETRIC_DETECTORS]
+        self.detectors = [detector(self.netmap) for detector in
+                            ALL_DETECTORS + VOLUMETRIC_DETECTORS + ROLE_PROFILE_DETECTORS]
         self.alerts = AlertManager()
         self.processed = 0
         self.start_loop_task = asyncio.create_task(self.start_loop())
@@ -39,7 +41,7 @@ class PacketAnalyzerManager:
 
         try:
             while self.running:
-                self.alerts.check_warmup()   # przelacz + zaloguj koniec warmupu na czas, nawet bez ruchu
+                self.alerts.check_warmup() 
                 try:
                     batch = await asyncio.to_thread(self._get_batch)
                 except queue.Empty:
@@ -58,7 +60,8 @@ class PacketAnalyzerManager:
         self.start_loop_task.cancel()
 
     async def _process_rules(self, pkt: dict):
-        # Every packet goes through every detector (iotDetectors.py + volumetricDetectors.py).
+        # Every packet goes through every detector (iotDetectors.py + volumetricDetectors.py
+        # + roleProfileDetectors.py).
         for detector in self.detectors:
             for alert in detector.process(pkt):
                 await self.alerts.emit(alert)
