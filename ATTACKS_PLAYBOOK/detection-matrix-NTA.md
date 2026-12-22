@@ -15,6 +15,33 @@
 
 ---
 
+## Test environment
+
+All live results in this matrix were obtained on the GNS3 lab shown below. Device names in the diagram are in Polish (a thesis requirement); translations are in the table underneath.
+
+![GNS3 lab topology used for testing](NETWORK_TOPOLOGY.png)
+
+- **Network:** two floor switches (`Pietro-1`, `Pietro-2`) and two routers (`R1`, `R2`) acting as a redundant HSRP gateway. Every access switch is connected to both floor switches.
+- **VLANs:** 10 – management (`192.168.10.0/24`), 20 – employees (`192.168.20.0/24`), 30 – IoT (`192.168.30.0/24`). Each VLAN has two access switches; the number in brackets in a switch name is the VLAN ID.
+- **Sensor:** NTA is connected to `Pietro-1` over a trunk link and analyses a mirrored copy of the traffic (RSPAN).
+- **Attacker:** a compromised host inside the IoT VLAN. The C2 server (`192.55.100.10`) is in the simulated WAN, outside the local network.
+
+| Name in the diagram | English | Role in the tests |
+|---|---|---|
+| `Pietro-1`, `Pietro-2` | Floor 1, Floor 2 | main switch of each floor |
+| `Switch-MGMT(10)`, `Switch-MGMT(10)1` | Management switch | access switches, VLAN 10 |
+| `Switch-Pracownicy(20)`, `Switch-Pracownicy(20)1` | Employees switch | access switches, VLAN 20 |
+| `Switch-IOT(30)`, `Switch-IOT(30)1` | IoT switch | access switches, VLAN 30 |
+| `Atakujacy-skompromitowanyhost` | Attacker – compromised host | source of the playbook attacks, VLAN 30 |
+| `Klimatyzacja-victim` | HVAC (air conditioning) – victim | main attack target and `hvac` role, `192.168.30.50` |
+| `Drukarka` | Printer | `printer` role, `192.168.30.51` |
+| `UrzadzenieIOT` | IoT device | additional IoT host, VLAN 30 |
+| `Serwer` | Server | host in the management VLAN |
+| `Serwer-EMAIL-prac` | Employees' e-mail server | host in the employees VLAN |
+| `Pracownik-2`, `Pracownik-3`, `Pracownik-4` | Employee 2, 3, 4 | workstations, VLAN 20 |
+
+---
+
 ## Block 1 — L2 / access layer
 
 | Scenario | Reference | Detector | Alert | Threshold / condition | Status |
