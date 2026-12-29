@@ -72,7 +72,7 @@ class MySniffer:
         payload_entropy = 0.0
         payload_head = b""
         dns_qname, dns_qtype, dns_is_response = None, None, None
-        dhcp_type, dhcp_server_id, dhcp_client_mac = None, None, None
+        dhcp_type, dhcp_server_id, dhcp_client_mac, dhcp_your_ip = None, None, None, None
 
         # L3
         if packet.haslayer(IP):
@@ -137,6 +137,7 @@ class MySniffer:
                         dhcp_type, dhcp_server_id = MySniffer._dhcp_options(packet)
                         chaddr = packet[BOOTP].chaddr[:6]
                         dhcp_client_mac = ":".join(f"{b:02x}" for b in chaddr)
+                        dhcp_your_ip = packet[BOOTP].yiaddr      # address assigned to the client
                     elif payload_len and (dst_port in L7_PORTS or src_port in L7_PORTS):
                         payload_head = bytes(udp_layer.payload)[:PAYLOAD_HEAD_LEN]
 
@@ -190,6 +191,7 @@ class MySniffer:
             "dhcp_type": dhcp_type,
             "dhcp_server_id": dhcp_server_id,
             "dhcp_client_mac": dhcp_client_mac,
+            "dhcp_your_ip": dhcp_your_ip,
             "packet_size": len(packet)
         }
 

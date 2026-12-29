@@ -41,7 +41,8 @@ async def init_db():
     await db.execute("""
         CREATE TABLE IF NOT EXISTS devices (
             ip TEXT PRIMARY KEY, vendor TEXT, device_type TEXT,
-            sys_name TEXT, status TEXT, last_seen TIMESTAMP
+            sys_name TEXT, status TEXT, last_seen TIMESTAMP,
+            mac TEXT, known INTEGER
         )
     """)
     await db.execute("""
@@ -58,6 +59,12 @@ async def init_db():
     for column in ("src_ip", "src_mac"):
         if column not in alert_columns:
             await db.execute(f"ALTER TABLE ids_alerts ADD COLUMN {column} TEXT")
+    # Same for device tables created before the MAC / known columns existed
+    async with db.execute("PRAGMA table_info(devices)") as cursor:
+        device_columns = {row[1] for row in await cursor.fetchall()}
+    for column, sql_type in (("mac", "TEXT"), ("known", "INTEGER")):
+        if column not in device_columns:
+            await db.execute(f"ALTER TABLE devices ADD COLUMN {column} {sql_type}")
     await db.execute("""
         CREATE TABLE IF NOT EXISTS performance_metrics (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -107,8 +114,26 @@ async def store_device_async(ip: str, general_info: dict = None):
             status=excluded.status,
             last_seen=excluded.last_seen
     """, (ip, info.get("vendor"), info.get("device_type"), info.get("sysName"),
-          info.get("status", "unknown"), now))
+            info.get("status", "unknown"), now))
     await db.commit()
+
+
+async def store_inventory_async(devices: list):
+    """Save the (ip, mac, known) entries found by the ARP scan. known: 1 / 0, None = no KNOWN_DEVICES list.
+    SNMP fields and the status of a device are left untouched."""
+    try:
+        db = await get_db()
+        now = datetime.now(timezone.utc).isoformat()
+        await db.executemany("""
+            INSERT INTO devices (ip, mac, known, status, last_seen) VALUES (?, ?, ?, 'unknown', ?)
+            ON CONFLICT(ip) DO UPDATE SET
+                mac=excluded.mac, known=excluded.known, last_seen=excluded.last_seen
+        """, [(ip, mac, known, now) for ip, mac, known in devices])
+        await db.commit()
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.error("Failed to store the device inventory: %s", e)
 
 
 async def store_log_async(event_data: dict):

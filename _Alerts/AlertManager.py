@@ -42,7 +42,7 @@ class AlertManager:
         self._in_warmup()
 
     def accept(self, alert: dict) -> bool:
-        if self._in_warmup():
+        if not alert.get("ignore_warmup") and self._in_warmup():
             self.suppressed_in_warmup += 1
             return False
         key = (alert["type"], alert.get("src_ip"), alert.get("ip"))

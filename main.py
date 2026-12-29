@@ -72,6 +72,7 @@ async def start_app():
             if k == 0:
                 logger.info("Rescanning the network")
                 new_raw_hosts = await asyncio.to_thread(scanForDevices, VLAN_NETWORKS)
+                await packet_manager.process_scan(new_raw_hosts)
                 
                 added = [h for h in new_raw_hosts if h not in raw_hosts]
                 removed = [h for h in raw_hosts if h not in new_raw_hosts]

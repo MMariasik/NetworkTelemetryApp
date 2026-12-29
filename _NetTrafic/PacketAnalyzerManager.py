@@ -5,7 +5,9 @@ import queue
 import time
 
 from _Alerts.AlertManager import AlertManager
+from _DB.db_tools_async import store_inventory_async
 from _NetTrafic.iotDetectors import ALL_DETECTORS, NetworkMap
+from _NetTrafic.inventoryDetectors import UnknownDeviceDetector, INVENTORY_DETECTORS
 from _NetTrafic.roleProfileDetectors import ROLE_PROFILE_DETECTORS
 from _NetTrafic.volumetricDetectors import VOLUMETRIC_DETECTORS
 
@@ -21,7 +23,8 @@ class PacketAnalyzerManager:
         self.running = True
         self.netmap = NetworkMap()
         self.detectors = [detector(self.netmap) for detector in
-                            ALL_DETECTORS + VOLUMETRIC_DETECTORS + ROLE_PROFILE_DETECTORS]
+                            INVENTORY_DETECTORS + ALL_DETECTORS + VOLUMETRIC_DETECTORS + ROLE_PROFILE_DETECTORS]
+        self.inventory_detector = next(d for d in self.detectors if isinstance(d, UnknownDeviceDetector))
         self.alerts = AlertManager()
         self.processed = 0
         self.start_loop_task = asyncio.create_task(self.start_loop())
@@ -55,13 +58,27 @@ class PacketAnalyzerManager:
         except asyncio.CancelledError:
             logger.info("The packet analyzer manager loop has been stopped")
 
+    async def process_scan(self, hosts):
+        """Result of the NTA's own ARP scan: finds devices whose traffic never reached the mirror port"""
+        now = time.time()
+        for host in hosts:
+            for alert in self.inventory_detector.observe(host["ip"], host["mac"], now):
+                await self.alerts.emit(alert)
+
+        inventory = self.netmap.inventory
+        devices = []
+        for host in hosts:
+            mac = inventory.owner_of(host["ip"]) or host["mac"]      # not a spoofed answer to the scan
+            devices.append((host["ip"], mac, int(inventory.is_known(mac)) if inventory.enabled else None))
+        await store_inventory_async(devices)
+
     def stop(self):
         self.running = False
         self.start_loop_task.cancel()
 
     async def _process_rules(self, pkt: dict):
-        # Every packet goes through every detector (iotDetectors.py + volumetricDetectors.py
-        # + roleProfileDetectors.py).
+        # Every packet goes through every detector (inventoryDetectors.py first, then iotDetectors.py
+        # + volumetricDetectors.py + roleProfileDetectors.py).
         for detector in self.detectors:
             for alert in detector.process(pkt):
                 await self.alerts.emit(alert)

@@ -11,6 +11,7 @@ import random
 import string
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scapy.all import (ARP, BOOTP, DHCP, DNS, DNSQR, DNSRR, ICMP, IP, TCP, UDP, Ether, GRE, Raw,
                         wrpcap)
@@ -19,6 +20,9 @@ from scapy.layers.llmnr import LLMNRResponse
 
 from tests.replay_pcap import replay
 from _NetTrafic.MySnifferClass import MySniffer
+from _NetTrafic.deviceInventory import DeviceInventory
+from _NetTrafic.inventoryDetectors import UnknownDeviceDetector
+from _NetTrafic.iotDetectors import NetworkMap
 
 def MySnifferExtract(packet):
     return MySniffer.extract_features(packet)
@@ -53,8 +57,9 @@ def background(n=50):
     return pkts
 
 
-def run(packets):
-    with tempfile.TemporaryDirectory() as tmp:
+def run(packets, known=None):
+    # The administrator's own KNOWN_DEVICES must not influence the tests
+    with patch("_NetTrafic.deviceInventory.KNOWN_DEVICES", known or {}), tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "scenario.pcap")
         wrpcap(path, packets)
         alerts, _ = asyncio.run(replay([path], verbose=False))
@@ -479,6 +484,94 @@ class TestIotSignatures(unittest.TestCase):
         import _NetTrafic.roleProfileDetectors as rp
         with patch.object(rp, "DEVICE_ROLES", {ATT_MAC: "hvac"}), patch.object(rp, "ROLE_PROFILE_MODE", "alert"):
             self.assertAlert([self.syn(EXTERNAL, 443, src=ATTACKER, mac=ATT_MAC)], "ROLE_PROFILE_VIOLATION")
+
+    # ---------------- Device inventory: unknown devices, MAC -> IP ----------------
+    KNOWN = {IOT_MAC: "sensor", GW_MAC: "gateway"}
+
+    @staticmethod
+    def arp(op, ip, mac, target=GW):
+        return eth(mac, "ff:ff:ff:ff:ff:ff") / ARP(op=op, psrc=ip, hwsrc=mac, pdst=target)
+
+    @staticmethod
+    def dhcp_ack(ip, mac, server=GW):
+        return Ether(src=GW_MAC, dst=mac) / IP(src=server, dst=ip) / UDP(sport=67, dport=68) / \
+            BOOTP(op=2, yiaddr=ip, chaddr=bytes.fromhex(mac.replace(":", ""))) / \
+            DHCP(options=[("message-type", "ack"), ("server_id", server), "end"])
+
+    def unknown_alerts(self, packets, known=None, step=0.001):
+        alerts = run(stamp(packets, step=step), self.KNOWN if known is None else known)
+        return [a for a in alerts if a["type"] == "UNKNOWN_DEVICE"]
+
+    def test_unknown_device_is_reported_once(self):
+        hits = self.unknown_alerts([self.arp(1, ATTACKER, ATT_MAC) for _ in range(100)], step=1)
+        self.assertEqual([(ATTACKER, ATT_MAC)], [(a["src_ip"], a["src_mac"]) for a in hits])
+
+    def test_unknown_device_reported_again_with_new_ip(self):
+        hits = self.unknown_alerts([self.arp(1, ATTACKER, ATT_MAC), self.arp(1, "192.168.30.77", ATT_MAC)])
+        self.assertEqual([ATTACKER, "192.168.30.77"], [a["src_ip"] for a in hits])
+
+    def test_unknown_device_from_dhcp(self):
+        self.assertEqual([ATTACKER], [a["src_ip"] for a in self.unknown_alerts([self.dhcp_ack(ATTACKER, ATT_MAC)])])
+
+    def test_unknown_device_using_somebody_elses_ip(self):
+        hits = self.unknown_alerts([self.arp(1, IOT_DEV, IOT_MAC), self.arp(1, IOT_DEV, ATT_MAC)])
+        self.assertEqual([("0.0.0.0", ATT_MAC, IOT_DEV)], [(a["src_ip"], a["src_mac"], a["ip"]) for a in hits])
+
+    def test_known_devices_are_quiet(self):
+        pkts = [self.arp(1, IOT_DEV, IOT_MAC), self.arp(2, GW, GW_MAC, IOT_DEV), self.arp(1, "0.0.0.0", ATT_MAC)]
+        self.assertEqual([], self.unknown_alerts(pkts))
+        self.assertEqual([], self.unknown_alerts(pkts, known={IOT_MAC.upper().replace(":", "-"): "s", GW_MAC: "g"}))
+
+    def test_empty_known_list_only_logs(self):
+        with self.assertLogs("NTA.Inventory", "INFO") as logs:
+            self.assertEqual([], self.unknown_alerts([self.arp(1, ATTACKER, ATT_MAC)], known={}))
+        self.assertTrue(any(f"'{ATT_MAC}': 'name'" in line for line in logs.output))
+
+    def test_unknown_device_flood_is_limited(self):
+        pkts = [self.arp(1, f"192.168.30.{i}", "02:00:00:00:00:%02x" % i) for i in range(10, 110)]
+        self.assertEqual(10, len(self.unknown_alerts(pkts)))
+
+    def test_unknown_device_ignores_warmup(self):
+        from _Alerts.AlertManager import AlertManager
+        with patch("_NetTrafic.deviceInventory.KNOWN_DEVICES", self.KNOWN):
+            alert, = UnknownDeviceDetector(NetworkMap()).observe(ATTACKER, ATT_MAC, 1000.0)
+        manager = AlertManager(warmup_sec=60, store=False, log_alerts=False)
+        self.assertTrue(manager.accept(alert))
+        self.assertFalse(manager.accept({"type": "OTHER", "src_ip": ATTACKER, "ip": GW}))
+
+    def test_arp_spoof_names_the_attackers_own_ip(self):
+        for known in ({}, self.KNOWN):
+            with self.subTest(known=bool(known)):
+                pkts = [self.arp(2, GW, GW_MAC, IOT_DEV), self.arp(1, ATTACKER, ATT_MAC)]
+                for _ in range(5):                      # the real gateway keeps answering in between
+                    pkts += [self.arp(2, GW, ATT_MAC, IOT_DEV), self.arp(2, GW, GW_MAC, IOT_DEV)]
+                hits = [a for a in run(stamp(pkts, step=40), known) if a["type"] == "ARP_SPOOFING_DETECTED"]
+                self.assertEqual({(ATTACKER, ATT_MAC, GW)}, {(a["src_ip"], a["src_mac"], a["ip"]) for a in hits})
+
+    def test_arp_spoof_started_before_nta(self):
+        # Without the known list the first MAC would win; the known gateway takes its address back
+        pkts = [self.arp(1, ATTACKER, ATT_MAC), self.arp(2, GW, ATT_MAC, IOT_DEV),
+                self.arp(2, GW, GW_MAC, IOT_DEV), self.arp(2, GW, ATT_MAC, IOT_DEV)]
+        hits = [a for a in run(stamp(pkts), self.KNOWN) if a["type"] == "ARP_SPOOFING_DETECTED"]
+        self.assertEqual({(ATTACKER, ATT_MAC)}, {(a["src_ip"], a["src_mac"]) for a in hits})
+
+    def test_spoofed_flood_names_the_attackers_own_ip(self):
+        pkts = [self.arp(1, ATTACKER, ATT_MAC)]
+        pkts += [eth() / IP(src=f"10.1.{i // 250}.{i % 250 + 1}", dst=IOT_DEV) / TCP(dport=80, flags="S")
+                 for i in range(1100)]
+        self.assertAlert(pkts, "SYN_FLOOD_SPOOFED")
+
+    def test_inventory_address_ownership(self):
+        inv = DeviceInventory(known={})
+        self.assertTrue(inv.learn(ATTACKER, ATT_MAC, 0))
+        self.assertFalse(inv.learn(ATTACKER, IOT_MAC, 10))                    # contested
+        self.assertTrue(inv.learn(ATTACKER, IOT_MAC, 20, confirmed=True))     # new DHCP lease
+        self.assertTrue(inv.learn(ATTACKER, ATT_MAC, 1000))                   # previous owner went silent
+        inv.learn(GW, GW_MAC, 1000)
+        inv.learn("192.168.30.2", GW_MAC, 1001)
+        self.assertEqual(["192.168.30.2", GW], inv.ips_of(GW_MAC))
+        self.assertEqual("0.0.0.0", inv.attacker_ip(GW_MAC))                  # a gateway is never named
+        self.assertEqual("0.0.0.0", inv.attacker_ip("02:00:00:00:00:99"))
 
     # ---------------- No false positives on normal traffic ----------------
     def test_benign_traffic_is_quiet(self):

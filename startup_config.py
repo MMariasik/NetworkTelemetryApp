@@ -223,6 +223,14 @@ LATERAL_PORTS = [22, 23, 135, 139, 445, 3389, 5985]
 # Ports whose payload head (first bytes) is extracted by the sniffer for L7 signatures
 L7_INSPECT_PORTS = [23, 2323, 69, 80, 8080, 1883, 502, 554, 1900, 5683]
 
+# --- KNOWN DEVICES (_NetTrafic/inventoryDetectors.py) ---
+# MAC address -> name of every device the administrator allows in the network. Any other MAC
+# raises UNKNOWN_DEVICE. Devices from DEVICE_ROLES are known automatically, so is the NTA itself.
+# Empty = no alerts; NTA only logs the devices it sees, as lines ready to paste here.
+# Remember the routers and servers, not only the IoT devices.
+KNOWN_DEVICES = {
+}
+
 # --- ROLE PROFILES (_NetTrafic/roleProfileDetectors.py) ---
 # The administrator declares what a device is; NTA reports every TCP connection the device
 # STARTS outside the profile of its role. Connections opened TO the device are not checked.

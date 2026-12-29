@@ -6,6 +6,7 @@ from startup_config import (IDS_THRESHOLDS, IOT_NETWORKS, MGMT_NETWORKS, VLAN_NE
                             TRUSTED_DHCP_SERVERS, TRUSTED_ICMP_SOURCES, LATERAL_PORTS, BEACON_ALLOWLIST,
                             SCANNER_IPS, SCANNER_MACS, SCANNER_IDENTITIES,
                             AUTODETECT_OWN_MACS, SPAN_INTERFACE)
+from _NetTrafic.deviceInventory import DeviceInventory
 from _NetTrafic.MySnifferClass import shannon_entropy
 
 T = IDS_THRESHOLDS
@@ -36,6 +37,7 @@ class NetworkMap:
         self.iot = [ipaddress.ip_network(n) for n in IOT_NETWORKS]
         self.mgmt = [ipaddress.ip_network(n) for n in MGMT_NETWORKS]
         self._cache = {}
+        self.inventory = DeviceInventory()    # MAC -> IP, filled by UnknownDeviceDetector
         self.scanner_ips = set(SCANNER_IPS)
         self.scanner_macs = {m.lower() for m in SCANNER_MACS}
         # Tight identities: full (ip, mac) pairs of the NTA and pinned admin scanners
@@ -348,11 +350,14 @@ class ArpDetector(Detector):
         alerts = []
         if op == 2:   # ARP Reply
             history = self.arp_cache[psrc]
-            if history and history[-1] != hwsrc:
+            # The real owner answering again after a spoofed reply is not an attacker
+            is_owner = self.net.inventory.owner_of(psrc) == (hwsrc or "").lower()
+            if history and history[-1] != hwsrc and not is_owner:
+                attacker_ip = self.net.inventory.attacker_ip(pkt.get("src_mac"))
                 alerts.append(make_alert("ARP_SPOOFING_DETECTED", "critical", pkt,
                     f"ARP spoofing detected for IP {psrc}. MAC address changed from {history[-1]} "
                     f"to {hwsrc}, indicating a man-in-the-middle attempt.",
-                    target=psrc, attacker_ip="0.0.0.0"))
+                    target=psrc, attacker_ip=attacker_ip))
             history.append(hwsrc)
         elif op == 1:  # ARP Request
             if self.net.is_scanner(ip=psrc, mac=hwsrc):
@@ -421,7 +426,7 @@ class DhcpDetector(Detector):
                 alerts.append(make_alert("DHCP_STARVATION", "critical", pkt,
                     f"DHCP starvation: {unique} DISCOVER messages with different client MAC addresses "
                     f"within {T['dhcp_window']}s. The address pool is being exhausted.",
-                    target="0.0.0.0", attacker_ip="0.0.0.0"))
+                    target="0.0.0.0", attacker_ip=self.net.inventory.attacker_ip(pkt.get("src_mac"))))
         elif msg in ("offer", "ack"):
             server = pkt.get("dhcp_server_id") or pkt.get("src_ip")
             if not self.trusted:
@@ -470,7 +475,7 @@ class FloodDetector(Detector):
                 alerts.append(make_alert(f"{kind}_FLOOD_SPOOFED", "critical", pkt,
                     f"Spoofed {kind} flood: {count_mac} packets with {n_ips} different source IPs sent by "
                     f"one MAC {pkt.get('src_mac')} to {dst} within {T['flood_window']}s.",
-                    attacker_ip="0.0.0.0"))
+                    attacker_ip=self.net.inventory.attacker_ip(pkt.get("src_mac"))))
         # Control-plane flood: packets that expire on the first router
         if pkt.get("ip_ttl") is not None and pkt["ip_ttl"] <= 1:
             _, count = self.ttl.add(src, 1, now)
