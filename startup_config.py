@@ -2,11 +2,6 @@
 # The ONE place that describes the network. interface_setup.sh creates the same
 # interfaces on the host - keep the VLAN numbers and subnets of both files in sync.
 
-# Every VLAN subinterface the NTA is attached to, its subnet and its role:
-#   mgmt    - admins; may legitimately use SSH/Telnet/SMB towards other VLANs
-#             (used only to raise thresholds, never to skip analysis)
-#   iot     - (often unmanaged) IoT devices; traffic FROM here gets the strictest rules
-#   workers - ordinary user devices
 VLAN_INTERFACES = {
     'tap0.10': {'network': '192.168.10.0/24', 'role': 'mgmt'},
     'tap0.20': {'network': '192.168.20.0/24', 'role': 'workers'},
@@ -20,13 +15,7 @@ MGMT_NETWORKS = [vlan['network'] for vlan in VLAN_INTERFACES.values() if vlan['r
 
 SPAN_INTERFACE = 'tap0.999'
 
-# Hardware Signature Dictionary
-DEVICE_SIGNATURES = {
-    "(C3640-A3JS-M)": "Switch",
-    "(I86BI_LINUXL2-ADVENTERPRISEK9-M)": "Switch",
-    "(C7200-ADVENTERPRISEK9-M)": "Router"
-}
-
+# Device signatures (SNMP description -> Switch, Router...) are in NTA.db: python3 -m _DB.signatures
 
 # UNIVERSAL CONFIGURATION
 OIDS = {
@@ -224,32 +213,21 @@ LATERAL_PORTS = [22, 23, 135, 139, 445, 3389, 5985]
 L7_INSPECT_PORTS = [23, 2323, 69, 80, 8080, 1883, 502, 554, 1900, 5683]
 
 # --- KNOWN DEVICES (_NetTrafic/inventoryDetectors.py) ---
-# MAC address -> name of every device the administrator allows in the network. Any other MAC
-# raises UNKNOWN_DEVICE. Devices from DEVICE_ROLES are known automatically, so is the NTA itself.
-# Empty = no alerts; NTA only logs the devices it sees, as lines ready to paste here.
-# Remember the routers and servers, not only the IoT devices.
-KNOWN_DEVICES = {
-}
+# The list itself (MAC -> name, role) is in NTA.db (table known_devices) and may be changed while NTA is running:
+# sudo ./NTA/bin/python3 -m _DB.devices list | add | remove. The NTA itself is always known.
+#   "observe" - devices that are not on the list go only to the program log
+#   "alert"   - they raise UNKNOWN_DEVICE (never when the list is empty). With QUARANTINE_MODE = "block"
+#               such a device is also blocked, so complete the list first: routers and servers too
+UNKNOWN_DEVICE_MODE = "observe"
 
 # --- ROLE PROFILES (_NetTrafic/roleProfileDetectors.py) ---
 # The administrator declares what a device is; NTA reports every TCP connection the device
 # STARTS outside the profile of its role. Connections opened TO the device are not checked.
 #   "observe" - violations go only to the program log (use it first, to complete the profile)
 #   "alert"   - violations raise ROLE_PROFILE_VIOLATION (log + database)
+# The profiles are in NTA.db and may be changed while NTA is running: python3 -m _DB.roles sets what
+# a role may do, python3 -m _DB.devices sets which device has which role.
 ROLE_PROFILE_MODE = "alert"
-
-# MAC address of the device -> role. Empty = the detector reports nothing.
-DEVICE_ROLES = {
-    '0c:cd:50:91:00:00': 'printer',   # printer on first floor
-    '0c:ab:10:99:00:00': 'hvac',      # hvac of second floor
-}
-
-# Role -> TCP connections it may start. Empty list = it should never start any.
-# Rule format: {'to': '192.168.20.10/32', 'tcp_ports': [587]}   (e.g. scan-to-folder server)
-ROLE_PROFILES = {
-    'printer': [{'to': '192.168.20.10/32', 'tcp_ports': [587]}],  # Can innitiate connection only with PC with IP:192.168.20.10/32 using port 587 (e-mail scans)
-    'hvac': [],                                                   # Should never start any TCP conn
-}
 
 # --- WEB PANEL (_WebUI) ---
 # Separate, read-only process: ./NTA/bin/python3 -m _WebUI (see _WebUI/__main__.py).
@@ -263,4 +241,84 @@ WEBUI = {
     'https': False,                     # True = HTTPS with the files below
     'cert_file': 'certs/webui.crt',
     'key_file': 'certs/webui.key',
+}
+
+# --- QUARANTINE (_Response/quarantine.py) - starts together with NTA ---
+#   "off"     - nothing happens, no SSH connections
+#   "observe" - NTA only writes what it WOULD block (log + table quarantine); it still reads the
+#               routers and saves their logs after an attack
+#   "block"   - NTA blocks the device on all QUARANTINE_DEVICES
+# Only addresses from IOT_NETWORKS are ever blocked. NTA never removes a block by itself: use
+# ./NTA/bin/python3 -m _Response unblock IP (later: the web panel).
+QUARANTINE_MODE = "block"
+
+# Never blocked, IP or MAC. Gateways, DHCP servers (TRUSTED_*) and the NTA itself are always exempt.
+QUARANTINE_NEVER = []
+
+# Alerts that lead to a block: every alert of these levels ...
+QUARANTINE_LEVELS = ["high", "critical"]
+# ... except these types. Routed fragments reach the mirror port twice (before and after the
+# router) and then look like overlapping ones, so this alert may name an innocent device.
+QUARANTINE_IGNORED_ALERTS = ["IP_FRAGMENT_OVERLAP"]
+
+# How often (seconds) NTA reads the counters, leases and lists from the devices and repairs
+# missing blocks (e.g. after a restart of a router)
+QUARANTINE_SYNC_SEC = 60
+
+# --- QUARANTINE OVER SSH (_Response/ssh_driver.py) ---
+# Manual control: ./NTA/bin/python3 -m _Response (see _Response/__main__.py).
+# The devices have a permanent rule "drop everything from/to the list"; NTA only adds an
+# address to that list and removes it. Every device gets every block: with HSRP either
+# router may carry the traffic. Use the routers' own addresses, not the virtual .1.
+# Login: 'password_file' or, on devices that support it, 'key_file' (private key).
+QUARANTINE_DEVICES = [
+    {'name': 'R1', 'host': '192.168.10.2', 'platform': 'cisco_ios', 'username': 'nta',
+     'password_file': '/etc/nta/ssh_password'},
+    {'name': 'R2', 'host': '192.168.10.3', 'platform': 'cisco_ios', 'username': 'nta',
+     'password_file': '/etc/nta/ssh_password'},
+]
+
+# Host keys of the devices above, so that nobody can impersonate a router towards NTA
+SSH_KNOWN_HOSTS = '/etc/nta/known_hosts'
+
+# Everything vendor-specific, and at the same time the complete list of commands NTA may send:
+# the driver refuses any other. A new vendor = a new entry here, no code changes.
+#   prompt       - regex of the CLI prompt (end of a command's output)
+#   setup        - commands sent right after login
+#   rules        - (command, regex that must appear): the permanent rules are really in place
+#   list         - command showing the blocked addresses
+#   placeholders - addresses on that list which are not real blocks
+#   block/unblock- commands, {ip} = the address
+#   counters     - name: (command, regex; group 1 = packets dropped by the rule)
+#   leases       - (command, regex of a row with groups ip and id): DHCP leases, MAC -> IP
+#   snapshot     - commands whose output is saved after an attack, {ip} = the attacker
+#   error        - regex of an error message (not a syslog line such as %SYS-5-CONFIG_I)
+#   legacy_ssh   - True = allow old SSH algorithms (needed by IOS 12.4)
+SSH_PLATFORMS = {
+    'cisco_ios': {
+        'legacy_ssh': True,
+        'prompt': r'(?:^|[\r\n])[\w.\-]+(?:\([\w\-]+\))?[#>]\s*$',
+        'setup': ['terminal length 0'],
+        'rules': [
+            ('show running-config interface BVI30', r'ip access-group NTA-IOT-IN in'),
+            ('show running-config interface BVI30', r'ip access-group NTA-IOT-OUT out'),
+            ('show ip access-lists NTA-IOT-IN', r'deny ip object-group KWARANTANNA any'),
+            ('show ip access-lists NTA-IOT-OUT', r'deny ip any object-group KWARANTANNA'),
+        ],
+        'list': 'show object-group KWARANTANNA',
+        'placeholders': ['192.0.2.1'],
+        'block': ['configure terminal', 'object-group network KWARANTANNA', 'host {ip}', 'end'],
+        'unblock': ['configure terminal', 'object-group network KWARANTANNA', 'no host {ip}', 'end'],
+        'counters': {
+            'from_quarantined': ('show ip access-lists NTA-IOT-IN',
+                                 r'deny ip object-group KWARANTANNA any(?: \((\d+) match)?'),
+            'to_quarantined': ('show ip access-lists NTA-IOT-OUT',
+                               r'deny ip any object-group KWARANTANNA(?: \((\d+) match)?'),
+        },
+        'leases': ('show ip dhcp binding',
+                   r'^\s*(?P<ip>\d+\.\d+\.\d+\.\d+)\s+(?P<id>[0-9a-fA-F.]+)\s'),
+        'snapshot': ['show clock', 'show logging', 'show ip arp', 'show processes cpu | include CPU',
+                     'show ip nat translations | include {ip}:'],
+        'error': r'^\s*%(?!\w+-\d-).*$',
+    },
 }

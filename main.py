@@ -11,7 +11,9 @@ from _SNMP.PollerManager import PollerManager
 from _SNMP.SnmpPoller import AsyncSNMPPoller
 from _NetTrafic.PacketAnalyzerManager import PacketAnalyzerManager
 from _SNMP.snmp_analyzer import SNMPTelemetryAnalyzer
+from _DB import system_log
 from _DB.db_tools_async import init_db, close_db
+from _Response.quarantine import Quarantine
 from startup_config import VLAN_NETWORKS, SPAN_INTERFACE, BANNER
 from log_config import setup_logging
 
@@ -42,12 +44,16 @@ async def start_app():
     # Created inside try - None until then, so the shutdown code knows what to close
     shared_queue = None
     packet_manager = None
+    quarantine = None
     mySniffer = None
     
     setup_logging()
     printBanner()
     
+    system_log.start()
+    
     if validateInterfaces():
+        system_log.stop()
         return
     
     try:  
@@ -56,6 +62,9 @@ async def start_app():
         shared_queue = multiprocessing.Queue()
         mySniffer = MySniffer(SPAN_INTERFACE, shared_queue)
         packet_manager = PacketAnalyzerManager(shared_queue)
+        quarantine = Quarantine(packet_manager.netmap.inventory)
+        await quarantine.start()
+        packet_manager.on_alert = quarantine.submit
         
         poller = AsyncSNMPPoller()
         poller_manager = PollerManager()
@@ -93,6 +102,10 @@ async def start_app():
     except asyncio.CancelledError:
         logger.info("Interrupt signal received; the asyncio loop was stopped")
     
+    except Exception:
+        logger.critical("NTA stops because of an error", exc_info=True)
+        raise
+    
     finally:
         logger.info("Graceful shutdown has begun")
         
@@ -101,6 +114,10 @@ async def start_app():
             packet_manager.stop()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await packet_manager.start_loop_task
+        
+        if quarantine is not None:
+            logger.info("Stopping quarantine (existing blocks stay on the devices)")
+            await quarantine.stop()
         
         if mySniffer is not None:
             logger.info("Stopping listening on SPAN port")
@@ -121,6 +138,7 @@ async def start_app():
         
         logger.info("Closing database")
         await close_db()
+        system_log.stop()
         logger.info("System resources released successfully")
 
 

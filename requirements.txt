@@ -20,6 +20,9 @@ netaddr==1.3.0
 Flask==3.1.3
 waitress==3.0.2
 
+# --- QUARANTINE OVER SSH (_Response) ---
+asyncssh==2.25.0
+
 # --- DEPRECATED ---
 #click==8.4.2
 #flask_cors==6.0.2

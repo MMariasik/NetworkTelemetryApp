@@ -57,9 +57,18 @@ def background(n=50):
     return pkts
 
 
-def run(packets, known=None):
-    # The administrator's own KNOWN_DEVICES must not influence the tests
-    with patch("_NetTrafic.deviceInventory.KNOWN_DEVICES", known or {}), tempfile.TemporaryDirectory() as tmp:
+PROFILES = {"printer": [(f"{OFFICE}/32", 445)], "hvac": []}
+
+
+def known_devices(known=None, roles=None):
+    """The administrator's own list must not influence the tests. known: {mac: name}, roles: {mac: role}"""
+    entries = {mac: (name, None) for mac, name in (known or {}).items()}
+    entries.update({mac: ("device", role) for mac, role in (roles or {}).items()})
+    return patch.multiple("_NetTrafic.deviceInventory", load_devices=lambda: (entries, PROFILES), UNKNOWN_DEVICE_MODE="alert")
+
+
+def run(packets, known=None, roles=None):
+    with known_devices(known, roles), patch("_DB.devices.init"), tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "scenario.pcap")
         wrpcap(path, packets)
         alerts, _ = asyncio.run(replay([path], verbose=False))
@@ -67,6 +76,10 @@ def run(packets, known=None):
 
 
 class TestIotSignatures(unittest.TestCase):
+    def setUp(self):
+        devices = known_devices()
+        devices.start()
+        self.addCleanup(devices.stop)
 
     def assertAlert(self, packets, alert_type, attacker=ATTACKER):
         alerts = run(stamp(background() + packets))
@@ -417,9 +430,9 @@ class TestIotSignatures(unittest.TestCase):
     def role_detector(mode="alert", roles=None):
         from _NetTrafic.iotDetectors import NetworkMap
         from _NetTrafic.roleProfileDetectors import RoleProfileDetector
-        profiles = {"printer": [{"to": f"{OFFICE}/32", "tcp_ports": [445]}], "hvac": []}
         roles = {IOT_MAC.upper(): "printer", ATT_MAC: "hvac"} if roles is None else roles
-        return RoleProfileDetector(NetworkMap(), roles=roles, profiles=profiles, mode=mode)
+        with known_devices(roles=roles):
+            return RoleProfileDetector(NetworkMap(), mode=mode)
 
     @staticmethod
     def feed(detector, packets, step=0.01):
@@ -476,14 +489,13 @@ class TestIotSignatures(unittest.TestCase):
     def test_role_profile_rejects_wrong_config(self):
         with self.assertRaises(ValueError):
             self.role_detector("alarm")
-        with self.assertRaises(ValueError):
-            self.role_detector(roles={IOT_MAC: "toaster"})
 
     def test_role_profile_in_full_pipeline(self):
         from unittest.mock import patch
         import _NetTrafic.roleProfileDetectors as rp
-        with patch.object(rp, "DEVICE_ROLES", {ATT_MAC: "hvac"}), patch.object(rp, "ROLE_PROFILE_MODE", "alert"):
-            self.assertAlert([self.syn(EXTERNAL, 443, src=ATTACKER, mac=ATT_MAC)], "ROLE_PROFILE_VIOLATION")
+        with patch.object(rp, "ROLE_PROFILE_MODE", "alert"):
+            alerts = run([self.syn(EXTERNAL, 443, src=ATTACKER, mac=ATT_MAC)], roles={ATT_MAC: "hvac"})
+        self.assertIn("ROLE_PROFILE_VIOLATION", [a["type"] for a in alerts])
 
     # ---------------- Device inventory: unknown devices, MAC -> IP ----------------
     KNOWN = {IOT_MAC: "sensor", GW_MAC: "gateway"}
@@ -525,7 +537,7 @@ class TestIotSignatures(unittest.TestCase):
     def test_empty_known_list_only_logs(self):
         with self.assertLogs("NTA.Inventory", "INFO") as logs:
             self.assertEqual([], self.unknown_alerts([self.arp(1, ATTACKER, ATT_MAC)], known={}))
-        self.assertTrue(any(f"'{ATT_MAC}': 'name'" in line for line in logs.output))
+        self.assertTrue(any(f"add {ATT_MAC}" in line for line in logs.output))
 
     def test_unknown_device_flood_is_limited(self):
         pkts = [self.arp(1, f"192.168.30.{i}", "02:00:00:00:00:%02x" % i) for i in range(10, 110)]
@@ -533,7 +545,7 @@ class TestIotSignatures(unittest.TestCase):
 
     def test_unknown_device_ignores_warmup(self):
         from _Alerts.AlertManager import AlertManager
-        with patch("_NetTrafic.deviceInventory.KNOWN_DEVICES", self.KNOWN):
+        with known_devices(self.KNOWN):
             alert, = UnknownDeviceDetector(NetworkMap()).observe(ATTACKER, ATT_MAC, 1000.0)
         manager = AlertManager(warmup_sec=60, store=False, log_alerts=False)
         self.assertTrue(manager.accept(alert))
@@ -562,7 +574,7 @@ class TestIotSignatures(unittest.TestCase):
         self.assertAlert(pkts, "SYN_FLOOD_SPOOFED")
 
     def test_inventory_address_ownership(self):
-        inv = DeviceInventory(known={})
+        inv = DeviceInventory({})
         self.assertTrue(inv.learn(ATTACKER, ATT_MAC, 0))
         self.assertFalse(inv.learn(ATTACKER, IOT_MAC, 10))                    # contested
         self.assertTrue(inv.learn(ATTACKER, IOT_MAC, 20, confirmed=True))     # new DHCP lease

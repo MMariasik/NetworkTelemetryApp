@@ -20,11 +20,13 @@ class UnknownDeviceDetector(Detector):
         self.reported = {}                    # (mac, ip) -> last seen
         self.window_start, self.window_count = None, 0
         if not self.inventory.enabled:
-            logger.warning("KNOWN_DEVICES is empty - unknown devices raise no alerts, "
-                            "seen devices are only logged so that the list can be filled in")
+            logger.warning("Unknown devices raise no alerts, they are only logged (UNKNOWN_DEVICE_MODE is "
+                            "'observe' or the list of known devices is empty)")
 
     def process(self, pkt):
         now = pkt["packet_time"]
+        if pkt.get("src_mac") and self.net.is_iot(pkt.get("src_ip")):
+            self.inventory.sent(pkt["src_ip"], pkt["src_mac"], now)
         if pkt.get("protocol") == "ARP":
             return self.observe(pkt.get("arp_psrc"), pkt.get("arp_hwsrc"), now)
         if pkt.get("dhcp_type") == "ack":
@@ -57,11 +59,12 @@ class UnknownDeviceDetector(Detector):
         self.reported[key] = now
 
         if not self.inventory.enabled:
-            logger.info("Seen device, line for KNOWN_DEVICES:  '%s': 'name',   # %s", mac, own_ip)
+            logger.info("Unknown device %s (%s). To add it: sudo ./NTA/bin/python3 -m _DB.devices add %s \"name\"",
+                        mac, own_ip, mac)
             return []
         claim = "" if owns_ip else f" It uses {ip}, which belongs to {self.inventory.owner_of(ip)}."
         alert = make_alert("UNKNOWN_DEVICE", "high", {"src_mac": mac, "packet_time": now},
-            f"Unknown device in the network: {own_ip} ({mac}) is not on the KNOWN_DEVICES list. "
+            f"Unknown device in the network: {own_ip} ({mac}) is not on the list of known devices. "
             f"It may be an unauthorised (shadow) device.{claim}",
             target="0.0.0.0" if owns_ip else ip, attacker_ip=own_ip)
         # Sent once, and it does not depend on trained baselines - the warm-up must not swallow it

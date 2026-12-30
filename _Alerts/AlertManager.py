@@ -75,7 +75,7 @@ class AlertManager:
                 "message": alert["message"],
             }
             try:
-                await store_log_async(event)
+                alert["id"] = await store_log_async(event)      # lets the quarantine point to this alert
             except Exception:
                 logger.exception("Failed to save alert")
         return True

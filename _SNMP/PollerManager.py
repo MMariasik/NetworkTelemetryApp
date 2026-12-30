@@ -1,22 +1,43 @@
 import asyncio
 import logging
 
-from startup_config import DEVICE_SIGNATURES
+from _DB import signatures
 from _DB.db_tools_async import store_device_async, store_full_metrics_async
 
 logger = logging.getLogger("NTA.snmp.poller")
 
 monitored_devices = {}
 
-def resolve_device_type(sys_descr):
+def resolve_device_type(sys_descr, known_signatures):
     sys_descr = sys_descr.lower()
-    for key, value in DEVICE_SIGNATURES.items():
+    for key, value in known_signatures:
         if key.lower() in sys_descr:
             return value
 
 
 class PollerManager:
+    def __init__(self):
+        self.signatures = []
+
+    async def _load_signatures(self):
+        try:
+            self.signatures = await asyncio.to_thread(signatures.load)
+        except Exception as e:
+            logger.error("Cannot read device signatures, the previous ones stay in use: %s", e)
+
+    async def update_device_types(self):
+        # Takes over signatures changed with `python3 -m _DB.signatures` while NTA is running
+        await self._load_signatures()
+        for ip, data in list(monitored_devices.items()):
+            device_type = resolve_device_type(data['sysDescr'], self.signatures)
+            # A device whose signature was removed keeps its type until the next start
+            if device_type and device_type != data['device_type']:
+                data['device_type'] = device_type
+                logger.info("Device type of %s: %s", ip, device_type)
+                await store_device_async(ip=ip, general_info=data)
+
     async def poll_devices(self, poller, raw_hosts):
+        await self._load_signatures()
         discovery_tasks = [poller.get_device_identity(host['ip']) for host in raw_hosts]
         discovered_data = await asyncio.gather(*discovery_tasks)
             
@@ -38,7 +59,11 @@ class PollerManager:
                 if engine_id:
                     seen_engines.add(engine_id)
                 
-                data.update({'device_type': resolve_device_type(data['sysDescr'])})
+                data.update({'device_type': resolve_device_type(data['sysDescr'], self.signatures)})
+                if data['device_type'] is None:
+                    logger.info("Unknown type of device %s, its description: \"%s\". To add it: sudo "
+                                "./NTA/bin/python3 -m _DB.signatures add \"part of the description\" Type",
+                                data['ip'], " ".join(data['sysDescr'].split()))
                 monitored_devices[data['ip']] = data
                 logger.info("Added to monitor: %s [%s]", data['ip'], data['vendor'])
                 await store_device_async(ip=data["ip"], general_info=data)
@@ -75,6 +100,7 @@ class PollerManager:
             logger.warning("No monitored devices")
             return
             
+        await self.update_device_types()
         logger.info("Downloading performance metrics for monitored devices")
         
         devices_snapshot = list(monitored_devices.items())

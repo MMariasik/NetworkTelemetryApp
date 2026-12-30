@@ -31,7 +31,7 @@ def make_alert(alert_type, level, pkt, message, target=None, attacker_ip=None):
 
 
 class NetworkMap:
-    """Answers 'where is this address' questions (IoT VLAN, MGMT, internal, external)"""
+    # Answers 'where is this address' questions (IoT VLAN, MGMT, internal, external)
     def __init__(self):
         self.internal = [ipaddress.ip_network(n) for n in VLAN_NETWORKS.values()]
         self.iot = [ipaddress.ip_network(n) for n in IOT_NETWORKS]
@@ -49,7 +49,7 @@ class NetworkMap:
 
     @staticmethod
     def _own_identities():
-        """The NTA's own per-interface (IP, MAC) pairs - its discovery is legitimate, not an attack"""
+        # The NTA's own per-interface (IP, MAC) pairs - its discovery is legitimate, not an attack
         ids = set()
         try:
             from scapy.all import get_if_hwaddr, get_if_addr
@@ -112,7 +112,7 @@ class NetworkMap:
 
 
 class WindowedUnique:
-    """Per key: values seen in the last `window` seconds and how many distinct ones"""
+    # Per key: values seen in the last `window` seconds and how many distinct ones
     def __init__(self, window):
         self.window = window
         self.events = defaultdict(deque)      # key -> deque[(t, value)]
@@ -136,7 +136,7 @@ class WindowedUnique:
 
 
 class WindowedSum:
-    """Per key: sum of values in the last `window` seconds"""
+    # Per key: sum of values in the last `window` seconds
     def __init__(self, window):
         self.window = window
         self.events = defaultdict(deque)
@@ -157,7 +157,7 @@ class WindowedSum:
 
 
 def split_domain(qname):
-    """'abc123.tunnel.example.lab' -> ('abc123.tunnel', 'example.lab')"""
+    # abc123.tunnel.example.lab' -> ('abc123.tunnel', 'example.lab')
     labels = qname.split(".")
     if len(labels) <= 2:
         return "", qname
@@ -191,7 +191,7 @@ class Detector:
 
 
 class TcpFlagDetector(Detector):
-    """Stealth scans built from impossible TCP flag combinations (nmap -sX / -sN / -sF)"""
+    # Stealth scans built from impossible TCP flag combinations (nmap -sX / -sN / -sF)
     name = "tcp_flags"
 
     def process(self, pkt):
@@ -219,7 +219,7 @@ class TcpFlagDetector(Detector):
 
 
 class MiraiScanDetector(Detector):
-    """Original Mirai scanner sets the TCP sequence number equal to the destination IP"""
+    # Original Mirai scanner sets the TCP sequence number equal to the destination IP
     name = "mirai_scan"
 
     def process(self, pkt):
@@ -234,7 +234,7 @@ class MiraiScanDetector(Detector):
 
 
 class PortScanDetector(Detector):
-    """Vertical scan (many ports on one host) and horizontal scan (one port on many hosts)"""
+    # Vertical scan (many ports on one host) and horizontal scan (one port on many hosts)
     name = "port_scan"
 
     def __init__(self, netmap):
@@ -316,7 +316,7 @@ class BruteForceDetector(Detector):
 
 
 class LateralMovementDetector(Detector):
-    """IoT device opening admin/remote services in another VLAN (East-West movement)"""
+    # IoT device opening admin/remote services in another VLAN (East-West movement)
     name = "lateral"
 
     def __init__(self, netmap):
@@ -335,7 +335,7 @@ class LateralMovementDetector(Detector):
 
 
 class ArpDetector(Detector):
-    """ARP spoofing (IP changes MAC) and ARP sweep (one host asking for many IPs)"""
+    # ARP spoofing (IP changes MAC) and ARP sweep (one host asking for many IPs)
     name = "arp"
 
     def __init__(self, netmap):
@@ -372,7 +372,7 @@ class ArpDetector(Detector):
 
 
 class MacFloodDetector(Detector):
-    """CAM table overflow: burst of never-seen source MAC addresses"""
+    # CAM table overflow: burst of never-seen source MAC addresses
     name = "mac_flood"
 
     def __init__(self, netmap):
@@ -407,7 +407,7 @@ class MacFloodDetector(Detector):
 
 
 class DhcpDetector(Detector):
-    """DHCP starvation (many DISCOVERs from random MACs) and rogue DHCP server"""
+    # DHCP starvation (many DISCOVERs from random MACs) and rogue DHCP server
     name = "dhcp"
 
     def __init__(self, netmap):
@@ -495,7 +495,7 @@ class FloodDetector(Detector):
 
 
 class FragmentDetector(Detector):
-    """Overlapping IP fragments (Teardrop-like, Ripple20 CVE-2020-11896 class)"""
+    # Overlapping IP fragments (Teardrop-like, Ripple20 CVE-2020-11896 class)
     name = "fragments"
 
     def __init__(self, netmap):
@@ -523,7 +523,7 @@ class FragmentDetector(Detector):
 
 
 class TunnelDetector(Detector):
-    """IP-in-IP / GRE / 6in4 from inside the LAN - IoT devices have no reason to tunnel"""
+    # IP-in-IP / GRE / 6in4 from inside the LAN - IoT devices have no reason to tunnel
     name = "tunnel"
     PROTOS = {4: "IP-in-IP", 41: "IPv6-in-IPv4", 47: "GRE"}
 
@@ -553,7 +553,7 @@ class IcmpTunnelDetector(Detector):
 
 
 class DnsDetector(Detector):
-    """DNS tunnelling (long, high-entropy labels) and DNS Water Torture (random subdomains flood)"""
+    # DNS tunnelling (long, high-entropy labels) and DNS Water Torture (random subdomains flood)
     name = "dns"
 
     def __init__(self, netmap):
@@ -590,7 +590,7 @@ class DnsDetector(Detector):
 
 
 class BeaconDetector(Detector):
-    """C2 beaconing: new connections to the same peer at machine-regular intervals"""
+    # C2 beaconing: new connections to the same peer at machine-regular intervals
     name = "beacon"
 
     def __init__(self, netmap):
@@ -630,7 +630,7 @@ class BeaconDetector(Detector):
 
 
 class ExfilDetector(Detector):
-    """Large upload from an internal host to one external host"""
+    # Large upload from an internal host to one external host
     name = "exfil"
 
     def __init__(self, netmap):
@@ -654,7 +654,7 @@ class ExfilDetector(Detector):
 
 
 class IotProtocolDetector(Detector):
-    """L7 signatures for IoT / OT protocols and post-compromise (Mirai loader) behaviour"""
+    # L7 signatures for IoT / OT protocols and post-compromise (Mirai loader) behaviour
     name = "iot_l7"
 
     LOADER_MARKERS = (b"/bin/busybox", b"wget http", b"tftp -g", b"tftp -r", b"chmod 777",
@@ -734,12 +734,8 @@ class IotProtocolDetector(Detector):
 
 
 class TtlFingerprintDetector(Detector):
-    """Shadow device / MAC cloning: the same local IP + MAC suddenly shows a different OS TTL class.
+    # Shadow device / MAC cloning: the same local IP + MAC suddenly shows a different OS TTL class.
 
-    Only unicast traffic is used: multicast / broadcast protocols use their own fixed TTL
-    regardless of the OS (mDNS/RFC 6762 and VRRP = 255, IGMP/LLMNR = 1), so a normal Linux
-    host (TTL 64) sending mDNS would otherwise look like a second device (TTL 255).
-    The new TTL class must also repeat a few times in a row before an alert is raised."""
     name = "ttl_fingerprint"
     CONFIRM_PACKETS = 3
     IGNORED_UDP_PORTS = {5353, 5355, 137, 138, 1900, 67, 68}

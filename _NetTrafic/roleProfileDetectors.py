@@ -1,7 +1,7 @@
 import ipaddress
 import logging
 
-from startup_config import DEVICE_ROLES, ROLE_PROFILE_MODE, ROLE_PROFILES
+from startup_config import ROLE_PROFILE_MODE
 from _NetTrafic.iotDetectors import Detector, make_alert
 
 logger = logging.getLogger("NTA.RoleProfile")
@@ -21,29 +21,18 @@ class RoleProfileDetector(Detector):
     so only the copy from the device's own VLAN is evaluated (no duplicates from the mirror)."""
     name = "role_profile"
 
-    def __init__(self, netmap, roles=None, profiles=None, mode=None):
+    def __init__(self, netmap, mode=None):
         super().__init__(netmap)
-        roles = DEVICE_ROLES if roles is None else roles
-        profiles = ROLE_PROFILES if profiles is None else profiles
         self.mode = ROLE_PROFILE_MODE if mode is None else mode
         if self.mode not in ("observe", "alert"):
             raise ValueError(f"ROLE_PROFILE_MODE must be 'observe' or 'alert', got {self.mode!r}")
 
-        self.roles = {normalize_mac(mac): role for mac, role in roles.items()}
-        unknown = sorted(set(self.roles.values()) - set(profiles))
-        if unknown:
-            raise ValueError(f"DEVICE_ROLES uses roles missing from ROLE_PROFILES: {', '.join(unknown)}")
-        self.profiles = {
-            role: [(ipaddress.ip_network(rule["to"], strict=False), frozenset(rule["tcp_ports"])) for rule in rules]
-            for role, rules in profiles.items()
-        }
         self.reported = {}                    # mac -> (window start, targets reported in that window)
-        if self.roles:
-            logger.info("Role profiles active in '%s' mode for %d device(s)", self.mode, len(self.roles))
+        logger.info("Role profiles active in '%s' mode for %d device(s)", self.mode, len(self.net.inventory.roles))
 
     def _allowed(self, role, dst, port):
         addr = ipaddress.ip_address(dst)
-        return any(port in ports and addr in net for net, ports in self.profiles[role])
+        return any(port == allowed and addr in net for net, allowed in self.net.inventory.profiles[role])
 
     def _should_report(self, mac, target, now):
         """Limits distinct targets per device and window. A new window starts every REPORT_WINDOW_SEC,
@@ -60,13 +49,14 @@ class RoleProfileDetector(Detector):
         return True
 
     def process(self, pkt):
-        if not self.roles or pkt.get("protocol") != "TCP":
+        roles = self.net.inventory.roles      # may change while NTA is running
+        if not roles or pkt.get("protocol") != "TCP":
             return []
         flags = pkt.get("tcp_flags") or ""
         if "S" not in flags or "A" in flags or "F" in flags:
             return []                         # only the first packet of a connection (SYN, also with ECN bits)
         mac = normalize_mac(pkt.get("src_mac"))
-        role = self.roles.get(mac)
+        role = roles.get(mac)
         if role is None:
             return []
         src, dst, port = pkt["src_ip"], pkt["dst_ip"], pkt["dst_port"]

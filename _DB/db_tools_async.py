@@ -137,6 +137,7 @@ async def store_inventory_async(devices: list):
 
 
 async def store_log_async(event_data: dict):
+    """Returns the id of the saved alert, None = not saved"""
     try:
         db = await get_db()
 
@@ -146,7 +147,7 @@ async def store_log_async(event_data: dict):
         else:
             ts_str = str(ts) if ts else datetime.now(timezone.utc).isoformat()
 
-        await db.execute("""
+        cursor = await db.execute("""
             INSERT INTO ids_alerts (timestamp, alert_type, source, threat_level, target_ip, message, src_ip, src_mac)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """, (
@@ -160,6 +161,7 @@ async def store_log_async(event_data: dict):
             event_data.get("src_mac")
         ))
         await db.commit()
+        return cursor.lastrowid
     except asyncio.CancelledError:
         raise
     except Exception as e:

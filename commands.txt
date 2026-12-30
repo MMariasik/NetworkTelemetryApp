@@ -1,0 +1,81 @@
+NTA DATABASE COMMANDS (_DB/NTA.db)                                
+
+Run them in the main project folder. Changes of devices, roles and signatures work without restarting NTA.
+After every change the command prints the current list. Help: add -h, e.g. ... -m _DB.roles -h
+
+
+=== KNOWN DEVICES (MAC, name, role) ===
+
+Command:     sudo ./NTA/bin/python3 -m _DB.devices list
+Description: Shows all known devices and their roles.
+Example:     sudo ./NTA/bin/python3 -m _DB.devices list
+
+Command:     sudo ./NTA/bin/python3 -m _DB.devices add MAC "NAME" [--role ROLE]
+Description: Adds a device. If the MAC is already on the list, changes its name and role.
+             Without --role the current role stays, --role none removes the role.
+             The role must already exist (see below). The Cisco format works too: 0ccd.5091.0000
+Example:     sudo ./NTA/bin/python3 -m _DB.devices add 0c:cd:50:91:00:00 "printer, 1st floor" --role printer
+
+Command:     sudo ./NTA/bin/python3 -m _DB.devices remove MAC
+Description: Removes a device from the list of known devices.
+Example:     sudo ./NTA/bin/python3 -m _DB.devices remove 0c:cd:50:91:00:00
+
+
+=== ROLE PROFILES (which TCP connections a device with a given role may start) ===
+
+Command:     sudo ./NTA/bin/python3 -m _DB.roles list
+Description: Shows the roles and their allowed connections.
+Example:     sudo ./NTA/bin/python3 -m _DB.roles list
+
+Command:     sudo ./NTA/bin/python3 -m _DB.roles add ROLE
+Description: Creates a role. Until it has rules, no connection is allowed.
+Example:     sudo ./NTA/bin/python3 -m _DB.roles add camera
+
+Command:     sudo ./NTA/bin/python3 -m _DB.roles allow ROLE ADDRESS PORT
+Description: Adds an allowed connection. ADDRESS is one host or a whole network (e.g. 192.168.20.0/24).
+Example:     sudo ./NTA/bin/python3 -m _DB.roles allow camera 192.168.20.10 554
+
+Command:     sudo ./NTA/bin/python3 -m _DB.roles disallow ROLE ADDRESS PORT
+Description: Removes an allowed connection. ADDRESS and PORT must be the same as on the list.
+Example:     sudo ./NTA/bin/python3 -m _DB.roles disallow camera 192.168.20.10 554
+
+Command:     sudo ./NTA/bin/python3 -m _DB.roles remove ROLE
+Description: Removes a role with its rules. Refused if any device has this role.
+Example:     sudo ./NTA/bin/python3 -m _DB.roles remove camera
+
+
+=== DEVICE SIGNATURES (part of the SNMP description -> type: Router, Switch...) ===
+
+Command:     sudo ./NTA/bin/python3 -m _DB.signatures list
+Description: Shows all signatures.
+Example:     sudo ./NTA/bin/python3 -m _DB.signatures list
+
+Command:     sudo ./NTA/bin/python3 -m _DB.signatures add "PART OF DESCRIPTION" TYPE
+Description: Adds the signature of a model or changes its type. NTA logs the description of every
+             device it does not recognise.
+Example:     sudo ./NTA/bin/python3 -m _DB.signatures add "(C7200-ADVENTERPRISEK9-M)" Router
+
+Command:     sudo ./NTA/bin/python3 -m _DB.signatures remove "PART OF DESCRIPTION"
+Description: Removes a signature. Devices already recognised keep their type until NTA is restarted.
+Example:     sudo ./NTA/bin/python3 -m _DB.signatures remove "(C7200-ADVENTERPRISEK9-M)"
+
+
+=== QUARANTINE (changes the database AND the block list on the routers) ===
+
+Command:     sudo ./NTA/bin/python3 -m _Response block IP
+Description: Blocks a device from the IoT network on all routers and records the block in the database.
+Example:     sudo ./NTA/bin/python3 -m _Response block 192.168.30.101
+
+Command:     sudo ./NTA/bin/python3 -m _Response unblock IP
+Description: Removes the block of this address and of all other blocked addresses of the same device.
+Example:     sudo ./NTA/bin/python3 -m _Response unblock 192.168.30.101
+
+
+=== CLEANING THE DATABASE ===
+
+Command:     sudo ./NTA/bin/python3 clean_db.py
+Description: Deletes alerts, metrics, scan results, router logs and finished quarantines.
+             Keeps known devices, roles, signatures and active blocks.
+             Stop NTA first. It does not ask for confirmation and deleted data cannot be restored.
+             Do not delete the NTA.db file itself: devices, roles and signatures would be lost too.
+Example:     sudo ./NTA/bin/python3 clean_db.py
